@@ -17,8 +17,9 @@ Do not re-implement these; build on them:
 
 - Full-mesh pairing (QR / Nearby / paste), Ed25519 + X25519 identity, sealed
   frames (`XChaCha20-Poly1305`) signed with Ed25519 — `packages/protocol`.
-- LAN WebSocket (`ws://…:17391`) with Cloudflare Durable-Object relay fallback,
-  signed relay hello, per-peer rooms, offline queue — `workers/relay`.
+- LAN WebSocket listener on TCP **17391** (cleartext on the local network only)
+  with Cloudflare Durable-Object relay fallback, signed relay hello, per-peer
+  rooms, offline queue — `workers/relay`.
 - Text + image clipboard sync, shared text clipboard history, loop guard,
   opt-in Shizuku background text polling.
 - URL share → `open_allowed_url` (strict `http(s)` allowlist), Find phone.
