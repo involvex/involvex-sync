@@ -17,6 +17,42 @@ bun test                    # service-level unit tests (adbDevices, session rout
 
 Requires Rust, WebView2, and `gws` on `PATH` for Drive features.
 
+## Updates and releases
+
+Packaged builds check GitHub Releases on launch (and via **Settings → Check
+for updates**) and install the latest signed NSIS updater artifact. Dev
+sessions (`tauri dev`) skip the check so a debug build is never replaced.
+
+Cutting a release:
+
+1. Bump `version` in `src-tauri/tauri.conf.json`, `package.json`, and
+   `src-tauri/Cargo.toml` to the same value (e.g. `0.2.0`).
+2. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+3. The [release workflow](../../.github/workflows/release.yml) builds the
+   Windows NSIS bundle, signs updater artifacts, and publishes a GitHub
+   Release. Prerelease tags like `v0.2.0-beta.1` set `prerelease: true` so
+   they do not become `releases/latest`.
+
+Before the first tag, add these repository secrets (private key lives only
+in the local `src-tauri/updater.key`, which is gitignored):
+
+- `TAURI_SIGNING_PRIVATE_KEY` — contents of `src-tauri/updater.key`
+- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — password used at key generation
+  (empty if none)
+
+The public key is already in `tauri.conf.json` (`plugins.updater.pubkey`).
+Losing the private key breaks future updates for every installed build that
+embeds that pubkey.
+
+Local `bun run desktop:build` also needs the signing env (because
+`createUpdaterArtifacts` is on), for example:
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw apps/desktop/src-tauri/updater.key
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
+bun run desktop:build
+```
+
 ## Google Drive
 
 Folder sync (PC → Drive) and the read-only Drive browser both shell out to

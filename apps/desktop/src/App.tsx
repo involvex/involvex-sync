@@ -10,6 +10,7 @@ import {
   type PairRequestPayload,
   type SecretKind,
 } from "@involvex/protocol";
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { enable as enableAutostart } from "@tauri-apps/plugin-autostart";
@@ -18,6 +19,8 @@ import {
   readText,
   writeText,
 } from "@tauri-apps/plugin-clipboard-manager";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check } from "@tauri-apps/plugin-updater";
 
 /** Put a local PNG/JPEG file on the OS clipboard (Rust decodes to RGBA). */
 async function clipboardSetImageFromPath(path: string): Promise<void> {
@@ -115,6 +118,10 @@ import {
   parseScrcpyExtraArgs,
   type ScrcpyStatus,
 } from "./services/scrcpy";
+import {
+  checkAndInstallUpdate,
+  formatUpdateStatus,
+} from "./services/updater";
 import {
   applyPeerNoteDelete,
   applyPeerNoteUpsert,
@@ -370,6 +377,10 @@ export default function App() {
   const driveSyncBusyRef = useRef(false);
   const adbLoadedRef = useRef(false);
   const sendClipboardRef = useRef<() => Promise<void>>(async () => {});
+  const [appVersion, setAppVersion] = useState("");
+  const [updateStatus, setUpdateStatus] = useState("Idle");
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const autoUpdateCheckedRef = useRef(false);
 
   useEffect(() => {
     const applyTheme = () => {
@@ -424,6 +435,36 @@ export default function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4200);
   }, []);
+
+  const runUpdateCheck = useCallback(async () => {
+    setUpdateBusy(true);
+    setUpdateStatus("Checking…");
+    const result = await checkAndInstallUpdate(check, relaunch);
+    const status = formatUpdateStatus(result);
+    setUpdateStatus(status);
+    setUpdateBusy(false);
+    if (result.kind === "upToDate") {
+      log("updater: up to date");
+    } else if (result.kind === "installed") {
+      log(`updater: installed ${result.version}`);
+      toast(`Update ${result.version} installed`, "ok");
+    } else {
+      log(`updater: ${result.message}`);
+    }
+  }, [log, toast]);
+
+  useEffect(() => {
+    void getVersion()
+      .then((v) => setAppVersion(v))
+      .catch(() => setAppVersion(""));
+  }, []);
+
+  // Packaged builds only — never replace a running `tauri dev` session.
+  useEffect(() => {
+    if (import.meta.env.DEV || autoUpdateCheckedRef.current) return;
+    autoUpdateCheckedRef.current = true;
+    void runUpdateCheck();
+  }, [runUpdateCheck]);
 
   const pushHistory = useCallback(
     (
@@ -3909,6 +3950,27 @@ export default function App() {
           <div className="panel-grid">
             <article className="card">
               <h2>Settings</h2>
+              <p className="muted small">
+                Version {appVersion || "…"}
+                {import.meta.env.DEV ? " (dev — auto-update off)" : ""}
+              </p>
+              <p className="muted small">Update: {updateStatus}</p>
+              <div className="row">
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={updateBusy || import.meta.env.DEV}
+                  onClick={() => void runUpdateCheck()}
+                  title={
+                    import.meta.env.DEV
+                      ? "Updates only run in packaged builds"
+                      : "Check GitHub Releases for a newer build"
+                  }
+                >
+                  {updateBusy ? "Checking…" : "Check for updates"}
+                </button>
+              </div>
+              <hr className="divider" />
               <p className="muted small">Appearance</p>
               <div className="theme-row">
                 {(

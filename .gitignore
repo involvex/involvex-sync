@@ -21,3 +21,5 @@ workers/relay/.wrangler/
 .claude/
 .cline/
 .phases/
+*.key
+apps/desktop/src-tauri/*.key.pub

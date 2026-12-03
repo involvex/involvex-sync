@@ -96,7 +96,7 @@ bun run oauth:deploy:prod
 
 - **Runtime & tooling:** Bun (workspaces, `bun check`, `bun lint`, `bun fmt`, `bun test`), TypeScript
 - **Shared protocol:** `@involvex/protocol` (workspace) — Noble crypto (`@noble/ciphers`, `@noble/curves`, `@noble/hashes`)
-- **Desktop:** Tauri 2, Vite, React 19, `@tauri-apps/plugin-*` (autostart, clipboard, notification, opener), `qrcode`
+- **Desktop:** Tauri 2, Vite, React 19, `@tauri-apps/plugin-*` (autostart, clipboard, notification, opener, updater, process), `qrcode`
 - **Mobile:** Expo SDK ~58, React Native 0.88, React 19, Expo Router/app config, `expo-camera`, `expo-notifications`, `expo-secure-store`, `expo-clipboard`, `expo-auth-session`, SAF/document picker, custom config plugins (e.g. cleartext traffic)
 - **Workers:** Cloudflare Workers, Durable Objects (relay), Wrangler 4
 - **Integrations:** `gws` (Google Workspace CLI) for desktop Drive uploads; Drive REST/OAuth on mobile; optional local `adb` for PC-side commands/screenshots
@@ -116,6 +116,7 @@ bun run oauth:deploy:prod
 - **Android 10+ clipboard limits:** background clipboard reads are restricted. Prefer Share intent; auto sync requires foreground or Sync Keyboard IME (as designed).
 - **Mobile builds:** changes affecting native config/plugins (e.g. cleartext traffic, camera/permissions) require a native rebuild/dev client — Expo Go is not sufficient.
 - **Desktop tray behavior:** minimize/close hides to tray; release/startup behavior is intentional (see `docs/architecture.md`).
+- **Desktop updater / tag release:** push `vX.Y.Z` only when that version matches `apps/desktop/src-tauri/tauri.conf.json` (and the desktop `package.json` / `Cargo.toml`). Signing uses GitHub secrets `TAURI_SIGNING_PRIVATE_KEY` + `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; never commit `*.key` / the private key. Packaged builds pull `latest.json` from public GitHub Releases.
 
 ### Local ADB (screenshot, shell, mirror)
 
