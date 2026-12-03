@@ -97,7 +97,6 @@ import {
   parseClipboardHistoryMax,
   resolveTheme,
   saveSettings,
-  type ClipboardHistoryMax,
   type DesktopSettings,
   type ThemePreference,
 } from "./services/settings";
@@ -3964,7 +3963,7 @@ export default function App() {
                   onChange={(e) => {
                     const max = parseClipboardHistoryMax(
                       Number(e.target.value),
-                    ) as ClipboardHistoryMax;
+                    );
                     setClipboardHistoryMax(max);
                     const next = saveSettings({ clipboardHistoryMax: max });
                     setSettings(next);

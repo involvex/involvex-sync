@@ -409,6 +409,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const findTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pairTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pairingPhaseRef = useRef<"idle" | "connecting" | "waiting">("idle");
+  /** Share intents arrive via event + getSharedText (mount/AppState); dedupe. */
+  const shareInFlightRef = useRef<string | null>(null);
+  const lastShareRef = useRef<{ text: string; at: number }>({
+    text: "",
+    at: 0,
+  });
 
   pairingPhaseRef.current = pairingPhase;
   appSettingsRef.current = appSettings;
@@ -1267,32 +1273,53 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   async function handleSharedText(text: string): Promise<void> {
+    const trimmed = text.trim();
+    if (!trimmed) return;
     const s = sessionRef.current;
+    // Leave pendingText for a later mount/AppState poll if session is not up.
     if (!s) return;
+
+    // Native fires onShareText and leaves pendingText; JS also polls via
+    // getSharedText on mount and AppState "active". Without a claim, the
+    // same share can sendShareUrl twice and open two browser tabs on PC.
+    const now = Date.now();
+    const last = lastShareRef.current;
+    if (
+      shareInFlightRef.current === trimmed ||
+      (last.text === trimmed && now - last.at < 4000)
+    ) {
+      await clearSharedText();
+      return;
+    }
+    // Claim synchronously before any await so a concurrent poll cannot race.
+    shareInFlightRef.current = trimmed;
+    lastShareRef.current = { text: trimmed, at: now };
+    await clearSharedText();
+
     const peerId = s.activeDeviceId ?? activePeerId;
     try {
-      if (looksLikeUrl(text)) {
-        s.sendShareUrl(text);
-        await pushHistory(text, "out");
+      if (looksLikeUrl(trimmed)) {
+        s.sendShareUrl(trimmed);
+        await pushHistory(trimmed, "out");
         log("shared url → desktop");
       } else {
-        s.sendClipboard(text);
-        await pushHistory(text, "out");
+        s.sendClipboard(trimmed);
+        await pushHistory(trimmed, "out");
         log("shared text → desktop clipboard");
       }
-      await clearSharedText();
     } catch (e) {
       if (peerId) {
         await enqueueOutbox(
           peerId,
-          looksLikeUrl(text) ? "share_url" : "clipboard",
-          text,
+          looksLikeUrl(trimmed) ? "share_url" : "clipboard",
+          trimmed,
         );
-        await clearSharedText();
         log(`share queued: ${String(e)}`);
       } else {
         log(`share failed: ${String(e)} — connect first`);
       }
+    } finally {
+      shareInFlightRef.current = null;
     }
   }
 

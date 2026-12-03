@@ -95,7 +95,8 @@ class InvxShareModule : Module() {
     val type = intent.type ?: "*/*"
     if (type.startsWith("text/")) {
       val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-      if (!text.isNullOrBlank()) {
+      // Skip re-emit when OnCreate and a later resume deliver the same share.
+      if (!text.isNullOrBlank() && text != pendingText) {
         pendingText = text
         sendEvent("onShareText", mapOf("text" to text))
       }
