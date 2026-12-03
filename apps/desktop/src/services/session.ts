@@ -889,9 +889,14 @@ export class SyncSession {
     await this.sendBody(body);
   }
 
-  async sendClipboard(text: string): Promise<void> {
+  async sendClipboard(text: string, opts?: { force?: boolean }): Promise<void> {
     if (!this.peer) throw new Error("no peer paired");
-    if (this.loop.shouldSkipOutbound(text, this.local.deviceId)) {
+    // Auto-sync uses the loop guard; explicit Send/resend passes force so a
+    // bounced clip is not silently dropped within the 5s echo window.
+    if (
+      !opts?.force &&
+      this.loop.shouldSkipOutbound(text, this.local.deviceId)
+    ) {
       this.handlers.onLog("skip clipboard echo");
       return;
     }
@@ -900,15 +905,21 @@ export class SyncSession {
     );
   }
 
-  async sendClipboardImage(file: {
-    name: string;
-    mimeType: string;
-    data: Uint8Array;
-  }): Promise<void> {
+  async sendClipboardImage(
+    file: {
+      name: string;
+      mimeType: string;
+      data: Uint8Array;
+    },
+    opts?: { force?: boolean },
+  ): Promise<void> {
     if (!this.peer) throw new Error("no peer paired");
     assertClipboardImageSize(file.data.byteLength);
     const hash = hashBytes(file.data);
-    if (this.loop.shouldSkipOutboundHash(hash, this.local.deviceId)) {
+    if (
+      !opts?.force &&
+      this.loop.shouldSkipOutboundHash(hash, this.local.deviceId)
+    ) {
       this.handlers.onLog("skip clipboard image echo");
       return;
     }

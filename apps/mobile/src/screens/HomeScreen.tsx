@@ -1,10 +1,18 @@
 import * as Clipboard from "expo-clipboard";
 import * as FileSystem from "expo-file-system/legacy";
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import {
   filterClipboardHistory,
   sortClipboardHistory,
+  type ClipboardHistoryEntry,
 } from "../clipboardHistory";
 import { useSession } from "../sessionContext";
 import { useTheme } from "../themeContext";
@@ -33,6 +41,24 @@ export function HomeScreen() {
     () => sortClipboardHistory(filterClipboardHistory(history, historyQuery)),
     [history, historyQuery],
   );
+
+  async function copyHistoryEntry(entry: ClipboardHistoryEntry): Promise<void> {
+    try {
+      if (entry.kind === "image" && entry.imageUri) {
+        const b64 = await FileSystem.readAsStringAsync(entry.imageUri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        await Clipboard.setImageAsync(b64);
+        log("copied image from history");
+        return;
+      }
+      await Clipboard.setStringAsync(entry.text);
+      log("copied from history");
+    } catch (e) {
+      log(`copy history failed: ${String(e)}`);
+      Alert.alert("Clipboard", "Copy failed.");
+    }
+  }
 
   const statusTone = connected
     ? styles.statusLive
@@ -101,30 +127,19 @@ export function HomeScreen() {
             <View key={entry.id} style={styles.historyRow}>
               <Pressable
                 style={{ flex: 1 }}
-                onPress={() => {
-                  if (entry.kind === "image" && entry.imageUri) {
-                    void FileSystem.readAsStringAsync(entry.imageUri, {
-                      encoding: FileSystem.EncodingType.Base64,
-                    })
-                      .then((b64) => Clipboard.setImageAsync(b64))
-                      .then(() => log("copied image from history"))
-                      .catch(() =>
-                        Clipboard.setStringAsync(entry.text).then(() =>
-                          log("copied image label"),
-                        ),
-                      );
-                    return;
-                  }
-                  void Clipboard.setStringAsync(entry.text).then(() =>
-                    log("copied from history"),
-                  );
-                }}
+                onPress={() => void copyHistoryEntry(entry)}
               >
                 <Text style={styles.historyText} numberOfLines={2}>
                   {entry.pinned ? "📌 " : ""}[{entry.direction}]
                   {entry.kind === "image" ? " 🖼 " : " "}
                   {entry.text}
                 </Text>
+              </Pressable>
+              <Pressable
+                style={styles.btnGhostSm}
+                onPress={() => void copyHistoryEntry(entry)}
+              >
+                <Text style={styles.btnTextSm}>Copy</Text>
               </Pressable>
               <Pressable
                 style={styles.btnGhostSm}

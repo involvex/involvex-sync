@@ -951,9 +951,14 @@ export class MobileSession {
     this.sendFrame(body);
   }
 
-  sendClipboard(text: string): void {
+  sendClipboard(text: string, opts?: { force?: boolean }): void {
     if (!this.peer) throw new Error("not connected");
-    if (this.loop.shouldSkipOutbound(text, this.local.deviceId)) {
+    // Auto-sync uses the loop guard; explicit Send/resend passes force so a
+    // bounced clip is not silently dropped within the 5s echo window.
+    if (
+      !opts?.force &&
+      this.loop.shouldSkipOutbound(text, this.local.deviceId)
+    ) {
       this.handlers.onLog("skip clipboard echo");
       return;
     }
@@ -962,19 +967,25 @@ export class MobileSession {
     );
   }
 
-  sendClipboardImage(file: {
-    name: string;
-    mimeType: string;
-    data?: Uint8Array;
-    dataBase64?: string;
-  }): void {
+  sendClipboardImage(
+    file: {
+      name: string;
+      mimeType: string;
+      data?: Uint8Array;
+      dataBase64?: string;
+    },
+    opts?: { force?: boolean },
+  ): void {
     if (!this.peer) throw new Error("not connected");
     const data =
       file.data ?? (file.dataBase64 ? fromBase64(file.dataBase64) : null);
     if (!data) throw new Error("missing image bytes");
     assertClipboardImageSize(data.byteLength);
     const hash = hashBytes(data);
-    if (this.loop.shouldSkipOutboundHash(hash, this.local.deviceId)) {
+    if (
+      !opts?.force &&
+      this.loop.shouldSkipOutboundHash(hash, this.local.deviceId)
+    ) {
       this.handlers.onLog("skip clipboard image echo");
       return;
     }

@@ -951,6 +951,8 @@ export default function App() {
   const live = Boolean(peer && lan?.status.peerConnected);
   const liveRef = useRef(live);
   liveRef.current = live;
+  // Clipboard/link/file send work over LAN or relay (same as Send link/file).
+  const canSend = live || relayEnabled;
 
   // Early ws-message queue so cold-start pair requests are not dropped.
   useEffect(() => {
@@ -1030,7 +1032,7 @@ export default function App() {
               const text = e.payload;
               await writeText(text);
               // Clipboard path never auto-opens URLs.
-              await s.sendClipboard(text);
+              await s.sendClipboard(text, { force: true });
               pushHistory(text, "out");
               log("isync clipboard → phone");
             } catch (err) {
@@ -1043,7 +1045,7 @@ export default function App() {
         await listen<string>("isync-clipboard-history-resend", (e) => {
           void (async () => {
             const s = sessionRef.current;
-            if (!s || !liveRef.current) {
+            if (!s) {
               log("isync history resend: not connected");
               return;
             }
@@ -1058,7 +1060,7 @@ export default function App() {
                 log("isync history resend: images are local-only");
                 return;
               }
-              await s.sendClipboard(entry.text);
+              await s.sendClipboard(entry.text, { force: true });
               pushHistory(entry.text, "out");
               log(`isync history resend → ${entry.id}`);
               toast("Resent", "ok");
@@ -1508,7 +1510,7 @@ export default function App() {
             if (item.kind === "share_url") {
               await s.sendShareUrl(item.text);
             } else {
-              await s.sendClipboard(item.text);
+              await s.sendClipboard(item.text, { force: true });
             }
             removeOutboxItem(item.id);
             log(`outbox flushed ${item.kind} → ${deviceId}`);
@@ -2086,16 +2088,35 @@ export default function App() {
     }
     try {
       const text = await readText();
-      if (!text) {
-        log("clipboard empty");
-        toast("Clipboard empty", "err");
+      if (text) {
+        // Clipboard sync never auto-opens URLs — peer clipboard + history only.
+        // force: explicit Send must not be dropped by the echo LoopGuard.
+        await session.sendClipboard(text, { force: true });
+        pushHistory(text, "out");
+        log("sent clipboard text");
+        toast("Clipboard sent", "ok");
         return;
       }
-      // Clipboard sync never auto-opens URLs — peer clipboard + history only.
-      await session.sendClipboard(text);
-      pushHistory(text, "out");
-      log("sent clipboard text");
-      toast("Clipboard sent", "ok");
+      // Text empty — try image (matches phone Send clipboard behavior).
+      try {
+        const img = await readImage();
+        const size = await img.size();
+        const rgba = await img.rgba();
+        const encoded = await encodeRgbaClipboardImage(
+          rgba,
+          size.width,
+          size.height,
+        );
+        await session.sendClipboardImage(encoded, { force: true });
+        pushHistory("[Image]", "out", { kind: "image" });
+        log("sent clipboard image");
+        toast("Clipboard image sent", "ok");
+        return;
+      } catch {
+        /* no image either */
+      }
+      log("clipboard empty");
+      toast("Clipboard empty", "err");
     } catch (e) {
       const peerId = session.activeDeviceId;
       if (peerId) {
@@ -2401,7 +2422,7 @@ export default function App() {
   }
 
   async function resendHistory(entry: ClipboardHistoryEntry): Promise<void> {
-    if (!session || !live) {
+    if (!session || (!live && !relayEnabled)) {
       toast("Phone not connected", "err");
       return;
     }
@@ -2416,7 +2437,7 @@ export default function App() {
             ? "image/png"
             : "image/jpeg",
         );
-        await session.sendClipboardImage(encoded);
+        await session.sendClipboardImage(encoded, { force: true });
         pushHistory("[Image]", "out", {
           kind: "image",
           imagePath: entry.imagePath,
@@ -2425,13 +2446,28 @@ export default function App() {
         toast("Image resent", "ok");
         return;
       }
-      await session.sendClipboard(entry.text);
+      await session.sendClipboard(entry.text, { force: true });
       pushHistory(entry.text, "out");
       log("resent from history");
       toast("Resent", "ok");
     } catch (e) {
       log(`resend failed: ${String(e)}`);
       toast("Resend failed", "err");
+    }
+  }
+
+  async function copyHistoryEntry(entry: ClipboardHistoryEntry): Promise<void> {
+    try {
+      if (entry.kind === "image" && entry.imagePath) {
+        await clipboardSetImageFromPath(entry.imagePath);
+        toast("Image copied", "ok");
+        return;
+      }
+      await writeText(entry.text);
+      toast("Copied", "ok");
+    } catch (e) {
+      log(`copy history: ${String(e)}`);
+      toast("Copy failed", "err");
     }
   }
 
@@ -3031,7 +3067,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                disabled={!live}
+                disabled={!canSend}
                 onClick={() => void onSendClipboard()}
               >
                 Send clipboard
@@ -3852,19 +3888,21 @@ export default function App() {
                         <button
                           type="button"
                           className="linkish"
-                          onClick={() => {
-                            if (entry.kind === "image" && entry.imagePath) {
-                              void clipboardSetImageFromPath(entry.imagePath);
-                            } else {
-                              void writeText(entry.text);
-                            }
-                          }}
+                          onClick={() => void copyHistoryEntry(entry)}
                           title="Copy"
                         >
                           {entry.pinned ? "📌 " : ""}[{entry.direction}]
                           {entry.kind === "image" ? " 🖼 " : " "}
                           {entry.text.slice(0, 120)}
                           {entry.text.length > 120 ? "…" : ""}
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost"
+                          onClick={() => void copyHistoryEntry(entry)}
+                          title="Copy to clipboard"
+                        >
+                          Copy
                         </button>
                         <button
                           type="button"
@@ -3881,7 +3919,7 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          disabled={!live}
+                          disabled={!canSend}
                           onClick={() => void resendHistory(entry)}
                         >
                           Send

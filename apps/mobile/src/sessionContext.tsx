@@ -25,7 +25,7 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from "react";
-import { AppState, Linking, Vibration } from "react-native";
+import { Alert, AppState, Linking, Vibration } from "react-native";
 import {
   a11yInjectKey,
   a11yInjectText,
@@ -1303,7 +1303,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await pushHistory(trimmed, "out");
         log("shared url → desktop");
       } else {
-        s.sendClipboard(trimmed);
+        s.sendClipboard(trimmed, { force: true });
         await pushHistory(trimmed, "out");
         log("shared text → desktop clipboard");
       }
@@ -1427,7 +1427,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       for (const item of items) {
         try {
           if (item.kind === "share_url") s.sendShareUrl(item.text);
-          else s.sendClipboard(item.text);
+          else s.sendClipboard(item.text, { force: true });
           await removeOutboxItem(item.id);
           log(`outbox flushed ${item.kind}`);
         } catch (e) {
@@ -1796,15 +1796,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }
 
   async function sendClipboardLink(): Promise<void> {
+    const s = sessionRef.current;
+    if (!s?.isOpen) {
+      log("not connected — cannot send clipboard");
+      Alert.alert("Clipboard", "Connect to the PC first, then try again.");
+      return;
+    }
     const text = await Clipboard.getStringAsync();
     if (text) {
       try {
         // Clipboard path never auto-opens URLs — history + peer clipboard only.
-        sessionRef.current?.sendClipboard(text);
+        // force: explicit Send must not be dropped by the echo LoopGuard.
+        s.sendClipboard(text, { force: true });
         await pushHistory(text, "out");
         log("sent clipboard text");
       } catch (e) {
         log(`send failed: ${String(e)}`);
+        Alert.alert("Clipboard", `Send failed: ${String(e)}`);
       }
       return;
     }
@@ -1812,6 +1820,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const img = await Clipboard.getImageAsync({ format: "jpeg" });
       if (!img?.data) {
         log("clipboard empty");
+        Alert.alert("Clipboard", "Clipboard is empty.");
         return;
       }
       let dataBase64 = img.data;
@@ -1825,25 +1834,36 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         );
         if (!compressed) {
           log("clipboard image too large");
+          Alert.alert("Clipboard", "Clipboard image is too large.");
           return;
         }
         dataBase64 = compressed.dataBase64;
         mimeType = compressed.mimeType;
         name = compressed.name;
       }
-      sessionRef.current?.sendClipboardImage({
-        name,
-        mimeType,
-        dataBase64,
-      });
+      s.sendClipboardImage(
+        {
+          name,
+          mimeType,
+          dataBase64,
+        },
+        { force: true },
+      );
       await pushHistory("[Image]", "out", { kind: "image" });
       log("sent clipboard image");
     } catch (e) {
       log(`send image failed: ${String(e)}`);
+      Alert.alert("Clipboard", `Send failed: ${String(e)}`);
     }
   }
 
   async function resendHistory(entry: ClipboardHistoryEntry): Promise<void> {
+    const s = sessionRef.current;
+    if (!s?.isOpen) {
+      log("not connected — cannot resend");
+      Alert.alert("Clipboard", "Connect to the PC first, then try again.");
+      return;
+    }
     try {
       if (entry.kind === "image" && entry.imageUri) {
         const dataBase64 = await FileSystem.readAsStringAsync(entry.imageUri, {
@@ -1862,6 +1882,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           );
           if (!compressed) {
             log("history image too large");
+            Alert.alert("Clipboard", "History image is too large.");
             return;
           }
           payload = {
@@ -1870,7 +1891,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             dataBase64: compressed.dataBase64,
           };
         }
-        sessionRef.current?.sendClipboardImage(payload);
+        s.sendClipboardImage(payload, { force: true });
         await pushHistory("[Image]", "out", {
           kind: "image",
           imageUri: entry.imageUri,
@@ -1878,11 +1899,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         log("resent clipboard image");
         return;
       }
-      sessionRef.current?.sendClipboard(entry.text);
+      s.sendClipboard(entry.text, { force: true });
       await pushHistory(entry.text, "out");
       log("resent from history");
     } catch (e) {
       log(`resend failed: ${String(e)}`);
+      Alert.alert("Clipboard", `Resend failed: ${String(e)}`);
     }
   }
 
