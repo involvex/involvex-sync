@@ -7,9 +7,7 @@ export type UpdateCheckResult =
 /** Minimal update handle returned by the Tauri updater plugin. */
 export type UpdateHandle = {
   version: string;
-  downloadAndInstall: (
-    onEvent?: (event: unknown) => void,
-  ) => Promise<void>;
+  downloadAndInstall: (onEvent?: (event: unknown) => void) => Promise<void>;
 };
 
 export type CheckFn = () => Promise<UpdateHandle | null>;

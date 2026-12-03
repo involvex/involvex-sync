@@ -8,10 +8,8 @@ import {
 describe("checkAndInstallUpdate", () => {
   test("returns upToDate when check finds nothing", async () => {
     const result = await checkAndInstallUpdate(
-      async () => null,
-      async () => {
-        throw new Error("relaunch should not run");
-      },
+      () => Promise.resolve(null),
+      () => Promise.reject(new Error("relaunch should not run")),
     );
     expect(result).toEqual({ kind: "upToDate" });
   });
@@ -21,14 +19,16 @@ describe("checkAndInstallUpdate", () => {
     let relaunched = false;
     const update: UpdateHandle = {
       version: "0.2.0",
-      downloadAndInstall: async () => {
+      downloadAndInstall: () => {
         installed = true;
+        return Promise.resolve();
       },
     };
     const result = await checkAndInstallUpdate(
-      async () => update,
-      async () => {
+      () => Promise.resolve(update),
+      () => {
         relaunched = true;
+        return Promise.resolve();
       },
     );
     expect(installed).toBe(true);
@@ -38,10 +38,8 @@ describe("checkAndInstallUpdate", () => {
 
   test("returns error when check throws", async () => {
     const result = await checkAndInstallUpdate(
-      async () => {
-        throw new Error("network down");
-      },
-      async () => {},
+      () => Promise.reject(new Error("network down")),
+      () => Promise.resolve(),
     );
     expect(result).toEqual({ kind: "error", message: "network down" });
   });
@@ -49,15 +47,11 @@ describe("checkAndInstallUpdate", () => {
   test("returns error when downloadAndInstall throws", async () => {
     const update: UpdateHandle = {
       version: "0.2.0",
-      downloadAndInstall: async () => {
-        throw new Error("sig mismatch");
-      },
+      downloadAndInstall: () => Promise.reject(new Error("sig mismatch")),
     };
     const result = await checkAndInstallUpdate(
-      async () => update,
-      async () => {
-        throw new Error("relaunch should not run");
-      },
+      () => Promise.resolve(update),
+      () => Promise.reject(new Error("relaunch should not run")),
     );
     expect(result).toEqual({ kind: "error", message: "sig mismatch" });
   });
@@ -66,11 +60,11 @@ describe("checkAndInstallUpdate", () => {
 describe("formatUpdateStatus", () => {
   test("formats each result kind", () => {
     expect(formatUpdateStatus({ kind: "upToDate" })).toBe("Up to date");
-    expect(
-      formatUpdateStatus({ kind: "installed", version: "1.2.3" }),
-    ).toBe("Installed 1.2.3 — restarting…");
-    expect(
-      formatUpdateStatus({ kind: "error", message: "offline" }),
-    ).toBe("offline");
+    expect(formatUpdateStatus({ kind: "installed", version: "1.2.3" })).toBe(
+      "Installed 1.2.3 — restarting…",
+    );
+    expect(formatUpdateStatus({ kind: "error", message: "offline" })).toBe(
+      "offline",
+    );
   });
 });

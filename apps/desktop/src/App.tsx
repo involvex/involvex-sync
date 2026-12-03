@@ -118,10 +118,7 @@ import {
   parseScrcpyExtraArgs,
   type ScrcpyStatus,
 } from "./services/scrcpy";
-import {
-  checkAndInstallUpdate,
-  formatUpdateStatus,
-} from "./services/updater";
+import { checkAndInstallUpdate, formatUpdateStatus } from "./services/updater";
 import {
   applyPeerNoteDelete,
   applyPeerNoteUpsert,
