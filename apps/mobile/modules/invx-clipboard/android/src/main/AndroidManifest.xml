@@ -8,5 +8,25 @@
       android:enabled="true"
       android:exported="true"
       android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+    <service
+      android:name=".InvxClipboardTileService"
+      android:exported="true"
+      android:icon="@drawable/invx_clipboard_tile_icon"
+      android:label="@string/invx_clipboard_tile_label"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+    </service>
+
+    <activity
+      android:name=".InvxClipboardTileActivity"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:noHistory="true"
+      android:theme="@style/InvxClipboard.TileActivity"
+      android:taskAffinity=""
+      android:finishOnTaskLaunch="true" />
   </application>
 </manifest>

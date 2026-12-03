@@ -13,7 +13,7 @@ class InvxClipboardModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("InvxClipboard")
-    Events("onClipboardText", "onClipboardImage")
+    Events("onClipboardText", "onClipboardImage", "onQuickSend")
 
     OnCreate {
       val context = appContext.reactContext ?: return@OnCreate
@@ -22,6 +22,9 @@ class InvxClipboardModule : Module() {
       }
       InvxClipboardBridge.onImage = { payload ->
         sendEvent("onClipboardImage", payload)
+      }
+      InvxClipboardBridge.onQuickSend = { payload ->
+        sendEvent("onQuickSend", payload)
       }
       InvxClipboardBridge.setIncludeImages(
         context,
@@ -58,6 +61,7 @@ class InvxClipboardModule : Module() {
     OnDestroy {
       InvxClipboardBridge.onText = null
       InvxClipboardBridge.onImage = null
+      InvxClipboardBridge.onQuickSend = null
       val context = appContext.reactContext
       val app = context?.applicationContext as? Application
       lifecycleCallbacks?.let { app?.unregisterActivityLifecycleCallbacks(it) }
@@ -115,6 +119,23 @@ class InvxClipboardModule : Module() {
     AsyncFunction("getShizukuStatus") {
       val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
       InvxClipboardBridge.shizukuStatus(context)
+    }
+
+    AsyncFunction("setTileConnected") { connected: Boolean, peerName: String ->
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      InvxClipboardBridge.setTileConnected(context, connected, peerName)
+      true
+    }
+
+    AsyncFunction("notifyTileResult") { result: String ->
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      InvxClipboardBridge.notifyTileResult(context, result)
+      true
+    }
+
+    AsyncFunction("consumePendingQuickSend") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      InvxClipboardBridge.consumePendingQuickSend(context)
     }
   }
 }

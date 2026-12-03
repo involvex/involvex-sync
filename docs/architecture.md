@@ -37,6 +37,12 @@
 - Desktop watches the OS clipboard while Live and pushes changes.
 - Phone pushes when the app is foreground **or** Sync Keyboard IME is
   selected (IME may read clipboard on Android 10+). Share / Send remain.
+- **Quick Settings tile (Send clipboard):** explicit one-tap send to the
+  active paired device (same path as Home → Send clipboard to PC; never
+  auto-opens URLs). Reads via bound Shizuku text when available, otherwise a
+  collapsed translucent trampoline activity for a focused clipboard read
+  (Android 12+ may show a system paste toast). Needs a native rebuild so the
+  `TileService` is installed; then add the tile from the Quick Settings editor.
 - Images travel as chunked `file_*` with `purpose: "clipboard"` (≤2 MiB).
 - Clipboard sync never auto-opens URLs (stays on `clipboard_update` + history).
   Use the explicit Send link UI for `share_url` open-in-browser.
@@ -61,7 +67,8 @@
 
 - Background clipboard read is blocked (Android 10+). Share sheet is the
   reliable path; auto sync needs foreground, Sync Keyboard IME, or the
-  opt-in Shizuku UserService poll (text-only).
+  opt-in Shizuku UserService poll (text-only). The Send clipboard Quick
+  Settings tile uses Shizuku text or a brief focused trampoline activity.
 - Opening a browser from the background uses a high-priority notification; tap runs `ACTION_VIEW`.
 - Keepalive uses a `dataSync` foreground service so the WebSocket can stay up.
 - Cleartext `ws://` LAN is allowed via config plugin `plugins/withCleartextTraffic.js`

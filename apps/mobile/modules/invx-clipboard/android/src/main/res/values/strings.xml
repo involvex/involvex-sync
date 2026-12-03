@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="invx_clipboard_tile_label">Send clipboard</string>
+  <string name="invx_clipboard_tile_not_connected">Not connected</string>
+  <string name="invx_clipboard_tile_sent">Sent</string>
+  <string name="invx_clipboard_tile_empty">Clipboard empty</string>
+  <string name="invx_clipboard_tile_failed">Send failed</string>
+  <string name="invx_clipboard_tile_offline">Not connected</string>
+</resources>

@@ -35,12 +35,17 @@ import {
 import {
   addClipboardImageListener,
   addClipboardTextListener,
+  addQuickSendListener,
   compressClipboardImageNative,
+  consumePendingQuickSend,
+  notifyClipboardTileResult,
   setClipboardAutoEnabled,
   setClipboardImeActive,
   setClipboardIncludeImages,
   setClipboardShizukuEnabled,
+  setClipboardTileState,
   setNativeClipboardImage,
+  type QuickSendPayload,
 } from "../modules/invx-clipboard/src";
 import {
   addImeActiveListener,
@@ -411,6 +416,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const pairingPhaseRef = useRef<"idle" | "connecting" | "waiting">("idle");
   /** Share intents arrive via event + getSharedText (mount/AppState); dedupe. */
   const shareInFlightRef = useRef<string | null>(null);
+  /** Quick Settings tile payload waiting for the socket after a cold start. */
+  const pendingQuickSendRef = useRef<{
+    payload: QuickSendPayload;
+    deadline: number;
+  } | null>(null);
   const lastShareRef = useRef<{ text: string; at: number }>({
     text: "",
     at: 0,
@@ -1795,6 +1805,72 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     log("pairing JSON copied");
   }
 
+  const sendClipboardPayload = useCallback(
+    async (
+      payload: QuickSendPayload,
+      opts?: { alert?: boolean; fromTile?: boolean },
+    ): Promise<"sent" | "empty" | "failed" | "offline"> => {
+      const s = sessionRef.current;
+      if (!s?.isOpen) {
+        log("not connected — cannot send clipboard");
+        if (opts?.alert) {
+          Alert.alert("Clipboard", "Connect to the PC first, then try again.");
+        }
+        return "offline";
+      }
+      try {
+        if (payload.kind === "text") {
+          const text = payload.text.trim();
+          if (!text) {
+            if (opts?.alert) Alert.alert("Clipboard", "Clipboard is empty.");
+            return "empty";
+          }
+          // Clipboard path never auto-opens URLs — history + peer clipboard only.
+          // force: explicit Send must not be dropped by the echo LoopGuard.
+          s.sendClipboard(text, { force: true });
+          await pushHistory(text, "out");
+          log(
+            opts?.fromTile ? "tile sent clipboard text" : "sent clipboard text",
+          );
+          return "sent";
+        }
+        let dataBase64 = payload.dataBase64;
+        let mimeType = payload.mimeType || "image/jpeg";
+        let name = payload.name || `clipboard-${Date.now()}.jpg`;
+        const approx = Math.floor((dataBase64.length * 3) / 4);
+        if (approx > MAX_CLIPBOARD_IMAGE_BYTES) {
+          const compressed = await compressClipboardImageNative(
+            dataBase64,
+            MAX_CLIPBOARD_IMAGE_BYTES,
+          );
+          if (!compressed) {
+            log("clipboard image too large");
+            if (opts?.alert) {
+              Alert.alert("Clipboard", "Clipboard image is too large.");
+            }
+            return "failed";
+          }
+          dataBase64 = compressed.dataBase64;
+          mimeType = compressed.mimeType;
+          name = compressed.name;
+        }
+        s.sendClipboardImage({ name, mimeType, dataBase64 }, { force: true });
+        await pushHistory("[Image]", "out", { kind: "image" });
+        log(
+          opts?.fromTile ? "tile sent clipboard image" : "sent clipboard image",
+        );
+        return "sent";
+      } catch (e) {
+        log(`send failed: ${String(e)}`);
+        if (opts?.alert) {
+          Alert.alert("Clipboard", `Send failed: ${String(e)}`);
+        }
+        return "failed";
+      }
+    },
+    [log, pushHistory],
+  );
+
   async function sendClipboardLink(): Promise<void> {
     const s = sessionRef.current;
     if (!s?.isOpen) {
@@ -1804,16 +1880,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     const text = await Clipboard.getStringAsync();
     if (text) {
-      try {
-        // Clipboard path never auto-opens URLs — history + peer clipboard only.
-        // force: explicit Send must not be dropped by the echo LoopGuard.
-        s.sendClipboard(text, { force: true });
-        await pushHistory(text, "out");
-        log("sent clipboard text");
-      } catch (e) {
-        log(`send failed: ${String(e)}`);
-        Alert.alert("Clipboard", `Send failed: ${String(e)}`);
-      }
+      await sendClipboardPayload({ kind: "text", text }, { alert: true });
       return;
     }
     try {
@@ -1823,39 +1890,48 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         Alert.alert("Clipboard", "Clipboard is empty.");
         return;
       }
-      let dataBase64 = img.data;
-      let mimeType = "image/jpeg";
-      let name = `clipboard-${Date.now()}.jpg`;
-      const approx = Math.floor((dataBase64.length * 3) / 4);
-      if (approx > MAX_CLIPBOARD_IMAGE_BYTES) {
-        const compressed = await compressClipboardImageNative(
-          dataBase64,
-          MAX_CLIPBOARD_IMAGE_BYTES,
-        );
-        if (!compressed) {
-          log("clipboard image too large");
-          Alert.alert("Clipboard", "Clipboard image is too large.");
-          return;
-        }
-        dataBase64 = compressed.dataBase64;
-        mimeType = compressed.mimeType;
-        name = compressed.name;
-      }
-      s.sendClipboardImage(
+      await sendClipboardPayload(
         {
-          name,
-          mimeType,
-          dataBase64,
+          kind: "image",
+          mimeType: "image/jpeg",
+          dataBase64: img.data,
+          name: `clipboard-${Date.now()}.jpg`,
         },
-        { force: true },
+        { alert: true },
       );
-      await pushHistory("[Image]", "out", { kind: "image" });
-      log("sent clipboard image");
     } catch (e) {
       log(`send image failed: ${String(e)}`);
       Alert.alert("Clipboard", `Send failed: ${String(e)}`);
     }
   }
+
+  const handleQuickSend = useCallback(
+    async (payload: QuickSendPayload) => {
+      const s = sessionRef.current;
+      if (s?.isOpen) {
+        const result = await sendClipboardPayload(payload, { fromTile: true });
+        await notifyClipboardTileResult(result);
+        return;
+      }
+      // Cold start / reconnect: hold briefly until the socket opens.
+      pendingQuickSendRef.current = {
+        payload,
+        deadline: Date.now() + 20_000,
+      };
+      log("tile quick-send waiting for connection…");
+    },
+    [log, sendClipboardPayload],
+  );
+
+  useEffect(() => {
+    const sub = addQuickSendListener((payload) => {
+      void handleQuickSend(payload);
+    });
+    void consumePendingQuickSend().then((pending) => {
+      if (pending) void handleQuickSend(pending);
+    });
+    return () => sub.remove();
+  }, [handleQuickSend]);
 
   async function resendHistory(entry: ClipboardHistoryEntry): Promise<void> {
     const s = sessionRef.current;
@@ -2044,6 +2120,37 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const connected =
     status.startsWith("connected") || status.includes("connected");
   connectedRef.current = connected;
+
+  useEffect(() => {
+    void setClipboardTileState(connected, peer?.name ?? "");
+  }, [connected, peer?.name]);
+
+  useEffect(() => {
+    if (!connected) return;
+    const pending = pendingQuickSendRef.current;
+    if (!pending) return;
+    pendingQuickSendRef.current = null;
+    if (Date.now() > pending.deadline) {
+      void notifyClipboardTileResult("offline");
+      log("tile quick-send timed out waiting for connection");
+      return;
+    }
+    void sendClipboardPayload(pending.payload, { fromTile: true }).then(
+      (result) => notifyClipboardTileResult(result),
+    );
+  }, [connected, log, sendClipboardPayload]);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      const pending = pendingQuickSendRef.current;
+      if (!pending) return;
+      if (Date.now() <= pending.deadline) return;
+      pendingQuickSendRef.current = null;
+      void notifyClipboardTileResult("offline");
+      log("tile quick-send timed out waiting for connection");
+    }, 2000);
+    return () => clearInterval(id);
+  }, [log]);
 
   useEffect(() => {
     void loadLedger().then((ledger) => {
