@@ -13,7 +13,7 @@
     "fmt": "bun fmt",
     "check": "bun check --no-script -p packages/protocol && bun check --no-script -p apps/desktop && bun check --no-script -p apps/mobile && bun check --no-script -p apps/cli && bun check --no-script -p workers/relay && bun check --no-script -p workers/oauth-token-exchange",
     "desktop:dev": "bun run --filter @involvex/desktop tauri dev",
-    "desktop:build": "bun run --filter @involvex/desktop tauri build",
+    "desktop:build": "bun run scripts/desktop-build.ts",
     "mobile:start": "bun run --filter @involvex/mobile start",
     "mobile:build": "bun run --filter @involvex/mobile build",
     "android": "bun run --filter @involvex/mobile android",

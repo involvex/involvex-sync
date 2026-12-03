@@ -51,14 +51,9 @@ The public key is already in `tauri.conf.json` (`plugins.updater.pubkey`).
 Losing the private key breaks future updates for every installed build that
 embeds that pubkey.
 
-Local `bun run desktop:build` also needs the signing env (because
-`createUpdaterArtifacts` is on), for example:
-
-```powershell
-$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw apps/desktop/src-tauri/updater.key
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
-bun run desktop:build
-```
+Local `bun run desktop:build` loads `src-tauri/updater.key` automatically when
+`TAURI_SIGNING_PRIVATE_KEY` is unset (needed because `createUpdaterArtifacts`
+is on). Override with the env var if you keep the key elsewhere.
 
 ## Google Drive
 
