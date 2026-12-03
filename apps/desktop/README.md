@@ -23,15 +23,22 @@ Packaged builds check GitHub Releases on launch (and via **Settings → Check
 for updates**) and install the latest signed NSIS updater artifact. Dev
 sessions (`tauri dev`) skip the check so a debug build is never replaced.
 
-Cutting a release:
+Cutting a release (from the repo root):
 
-1. Bump `version` in `src-tauri/tauri.conf.json`, `package.json`, and
-   `src-tauri/Cargo.toml` to the same value (e.g. `0.2.0`).
-2. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-3. The [release workflow](../../.github/workflows/release.yml) builds the
-   Windows NSIS bundle, signs updater artifacts, and publishes a GitHub
-   Release. Prerelease tags like `v0.2.0-beta.1` set `prerelease: true` so
-   they do not become `releases/latest`.
+```bash
+bun run release                 # patch bump (default)
+bun run release -- minor
+bun run release -- 0.2.0
+bun run release -- --dry-run    # preview only
+```
+
+The script bumps `package.json` via `bun pm version`, syncs
+`src-tauri/tauri.conf.json` + `Cargo.toml` / `Cargo.lock`, prepends
+[`CHANGELOG.md`](../../CHANGELOG.md), commits, tags `vX.Y.Z`, and pushes.
+The [release workflow](../../.github/workflows/release.yml) then builds the
+Windows NSIS bundle and publishes the GitHub Release. Prerelease tags like
+`v0.2.0-beta.1` set `prerelease: true` so they do not become
+`releases/latest`.
 
 Before the first tag, add these repository secrets (private key lives only
 in the local `src-tauri/updater.key`, which is gitignored):

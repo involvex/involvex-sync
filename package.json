@@ -22,7 +22,8 @@
     "relay:deploy": "bun run --filter @involvex/relay deploy",
     "oauth:dev": "bun run --filter @involvex/oauth-token-exchange dev",
     "oauth:deploy": "bun run --filter @involvex/oauth-token-exchange deploy:prod",
-    "prebuild": "bun fmt && bun run check && bun run lint"
+    "prebuild": "bun fmt && bun run check && bun run lint",
+    "release": "bun run scripts/release.ts"
   },
   "devDependencies": {
     "typescript": "^5.7.3"

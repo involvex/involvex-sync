@@ -38,12 +38,14 @@ bun run prebuild     # fmt + check + lint
 ```bash
 bun run desktop:dev
 bun run desktop:build
+bun run release                 # patch bump → CHANGELOG → commit → tag → push
+bun run release -- --dry-run
 # or from apps/desktop:
 cd apps/desktop && bun run tauri dev
 cd apps/desktop && bun run check
 ```
 
-Requires Rust and WebView2. The app listens on TCP **17391** (WebSocket) and exposes a loopback control API on **127.0.0.1:17392** for `isync`. Close/minimize hides to tray.
+Requires Rust and WebView2. The app listens on TCP **17391** (WebSocket) and exposes a loopback control API on **127.0.0.1:17392** for `isync`. Close/minimize hides to tray. Use `bun run release` (not a manual version edit) so desktop `package.json` / `tauri.conf.json` / `Cargo.toml` stay aligned.
 
 ### CLI (`isync`)
 
