@@ -1829,7 +1829,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           // force: explicit Send must not be dropped by the echo LoopGuard.
           s.sendClipboard(text, { force: true });
           await pushHistory(text, "out");
-          log(opts?.fromTile ? "tile sent clipboard text" : "sent clipboard text");
+          log(
+            opts?.fromTile ? "tile sent clipboard text" : "sent clipboard text",
+          );
           return "sent";
         }
         let dataBase64 = payload.dataBase64;
@@ -1878,10 +1880,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     const text = await Clipboard.getStringAsync();
     if (text) {
-      await sendClipboardPayload(
-        { kind: "text", text },
-        { alert: true },
-      );
+      await sendClipboardPayload({ kind: "text", text }, { alert: true });
       return;
     }
     try {

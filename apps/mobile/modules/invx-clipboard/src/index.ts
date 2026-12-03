@@ -153,7 +153,8 @@ export async function notifyClipboardTileResult(
 }
 
 export async function consumePendingQuickSend(): Promise<QuickSendPayload | null> {
-  if (Platform.OS !== "android" || !native?.consumePendingQuickSend) return null;
+  if (Platform.OS !== "android" || !native?.consumePendingQuickSend)
+    return null;
   return native.consumePendingQuickSend();
 }
 
