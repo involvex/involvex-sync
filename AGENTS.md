@@ -161,11 +161,15 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 
 - Prefer Bun for installs and scripts; use `bunx` for Expo/EAS tooling.
 - Do not run `adb` install/shell/screencap against the physical device during development.
+- Do not kill or interrupt unrelated cargo/rust processes; the user often builds other projects in parallel.
 
 ## Learned workspace facts
 
 - Shared text clipboard history fans out via `clipboard_history_upsert` / `delete`; pins/search/retention are local-only and must not enter the wire payload.
 - Image clipboard history stays local (path/URI); `listSharedClipboardHistory` returns text rows only.
+- Android share can double-fire via `onShareText` plus `getSharedText`/AppState; dedupe before `sendShareUrl`.
+- Explicit clipboard Send (UI/tray/history) must allow relay like other payloads and bypass LoopGuard so post-receive echoes are not silently dropped.
+- Local `desktop:build` loads gitignored `apps/desktop/src-tauri/updater.key` when `TAURI_SIGNING_PRIVATE_KEY` is unset (updater artifacts need the private key whenever the public key is configured).
 
 ### Sources used
 
