@@ -8,6 +8,18 @@ export type ClipboardImageEvent = {
   name: string;
 };
 
+export type QuickSendPayload =
+  | { kind: "text"; text: string }
+  | {
+      kind: "image";
+      mimeType: string;
+      dataBase64: string;
+      size?: number;
+      name?: string;
+    };
+
+export type ClipboardTileResult = "sent" | "empty" | "failed" | "offline";
+
 type Subscription = { remove: () => void };
 
 export type ClipboardShizukuStatus = {
@@ -31,6 +43,9 @@ type InvxClipboardNative = {
   isShizukuEnabled(): Promise<boolean>;
   setShizukuEnabled(enabled: boolean): Promise<boolean>;
   getShizukuStatus(): Promise<ClipboardShizukuStatus>;
+  setTileConnected(connected: boolean, peerName: string): Promise<boolean>;
+  notifyTileResult(result: ClipboardTileResult): Promise<boolean>;
+  consumePendingQuickSend(): Promise<QuickSendPayload | null>;
   addListener(
     event: "onClipboardText",
     listener: (event: { text: string }) => void,
@@ -38,6 +53,10 @@ type InvxClipboardNative = {
   addListener(
     event: "onClipboardImage",
     listener: (event: ClipboardImageEvent) => void,
+  ): Subscription;
+  addListener(
+    event: "onQuickSend",
+    listener: (event: QuickSendPayload) => void,
   ): Subscription;
 };
 
@@ -118,6 +137,26 @@ export async function getClipboardShizukuStatus(): Promise<ClipboardShizukuStatu
   return native.getShizukuStatus();
 }
 
+export async function setClipboardTileState(
+  connected: boolean,
+  peerName: string,
+): Promise<void> {
+  if (Platform.OS !== "android" || !native?.setTileConnected) return;
+  await native.setTileConnected(connected, peerName);
+}
+
+export async function notifyClipboardTileResult(
+  result: ClipboardTileResult,
+): Promise<void> {
+  if (Platform.OS !== "android" || !native?.notifyTileResult) return;
+  await native.notifyTileResult(result);
+}
+
+export async function consumePendingQuickSend(): Promise<QuickSendPayload | null> {
+  if (Platform.OS !== "android" || !native?.consumePendingQuickSend) return null;
+  return native.consumePendingQuickSend();
+}
+
 export function addClipboardTextListener(
   listener: (text: string) => void,
 ): Subscription {
@@ -130,4 +169,11 @@ export function addClipboardImageListener(
 ): Subscription {
   if (!native?.addListener) return { remove: () => undefined };
   return native.addListener("onClipboardImage", listener);
+}
+
+export function addQuickSendListener(
+  listener: (payload: QuickSendPayload) => void,
+): Subscription {
+  if (!native?.addListener) return { remove: () => undefined };
+  return native.addListener("onQuickSend", listener);
 }

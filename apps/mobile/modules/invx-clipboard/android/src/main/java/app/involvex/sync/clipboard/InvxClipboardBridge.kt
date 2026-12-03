@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -13,11 +14,13 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
+import android.service.quicksettings.TileService
 import android.util.Base64
 import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import org.json.JSONObject
 import rikka.shizuku.Shizuku
 
 object InvxClipboardBridge {
@@ -25,16 +28,24 @@ object InvxClipboardBridge {
   const val KEY_AUTO = "auto_enabled"
   const val KEY_IMAGES = "include_images"
   const val KEY_SHIZUKU = "shizuku_enabled"
+  const val KEY_TILE_CONNECTED = "tile_connected"
+  const val KEY_TILE_PEER = "tile_peer_name"
+  const val KEY_TILE_FLASH = "tile_flash_subtitle"
 
   private const val TAG = "InvxClipboardBridge"
   private const val REQUEST_CODE_SHIZUKU = 7913
   private const val SHIZUKU_POLL_MS = 1200L
+  private const val MAX_QUICK_SEND_IMAGE_BYTES = 2 * 1024 * 1024
+  private const val PENDING_QUICK_SEND_FILE = "pending-quick-send.json"
 
   @Volatile
   var onText: ((String) -> Unit)? = null
 
   @Volatile
   var onImage: ((Map<String, Any?>) -> Unit)? = null
+
+  @Volatile
+  var onQuickSend: ((Map<String, Any?>) -> Unit)? = null
 
   @Volatile
   private var listening = false
@@ -385,6 +396,264 @@ object InvxClipboardBridge {
       )
     } catch (_: Exception) {
       null
+    }
+  }
+
+  // --- Quick Settings tile ---
+
+  fun setTileConnected(context: Context, connected: Boolean, peerName: String) {
+    appContext = context.applicationContext
+    context
+      .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+      .edit()
+      .putBoolean(KEY_TILE_CONNECTED, connected)
+      .putString(KEY_TILE_PEER, peerName)
+      .apply()
+    try {
+      TileService.requestListeningState(
+        context.applicationContext,
+        ComponentName(context, InvxClipboardTileService::class.java),
+      )
+    } catch (e: Exception) {
+      Log.w(TAG, "requestListeningState failed", e)
+    }
+  }
+
+  fun isTileConnected(context: Context): Boolean {
+    return context
+      .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+      .getBoolean(KEY_TILE_CONNECTED, false)
+  }
+
+  fun tilePeerName(context: Context): String {
+    return context
+      .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+      .getString(KEY_TILE_PEER, "")
+      .orEmpty()
+  }
+
+  fun consumeTileFlashSubtitle(context: Context): String? {
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val flash = prefs.getString(KEY_TILE_FLASH, null) ?: return null
+    prefs.edit().remove(KEY_TILE_FLASH).apply()
+    return flash
+  }
+
+  fun notifyTileResult(context: Context, result: String) {
+    appContext = context.applicationContext
+    val label =
+      when (result) {
+        "sent" -> context.getString(R.string.invx_clipboard_tile_sent)
+        "empty" -> context.getString(R.string.invx_clipboard_tile_empty)
+        "failed" -> context.getString(R.string.invx_clipboard_tile_failed)
+        else -> context.getString(R.string.invx_clipboard_tile_offline)
+      }
+    context
+      .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+      .edit()
+      .putString(KEY_TILE_FLASH, label)
+      .apply()
+    try {
+      TileService.requestListeningState(
+        context.applicationContext,
+        ComponentName(context, InvxClipboardTileService::class.java),
+      )
+    } catch (e: Exception) {
+      Log.w(TAG, "requestListeningState failed", e)
+    }
+    Handler(Looper.getMainLooper()).post {
+      InvxClipboardTileService.toastResult(context, result)
+    }
+  }
+
+  /**
+   * Entry from [InvxClipboardTileService]. Uses Shizuku text when bound;
+   * otherwise collapses the shade into [InvxClipboardTileActivity].
+   */
+  fun requestQuickSend(
+    context: Context,
+    collapseAndStart: (Intent) -> Unit,
+  ) {
+    appContext = context.applicationContext
+    if (!isTileConnected(context)) {
+      notifyTileResult(context, "offline")
+      return
+    }
+
+    val shizukuText = tryReadShizukuText()
+    if (!shizukuText.isNullOrEmpty()) {
+      deliverQuickSend(
+        context,
+        mapOf("kind" to "text", "text" to shizukuText),
+      )
+      return
+    }
+
+    val intent =
+      Intent(context, InvxClipboardTileActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY)
+        addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+      }
+    try {
+      collapseAndStart(intent)
+    } catch (e: Exception) {
+      Log.w(TAG, "collapseAndStart failed", e)
+      try {
+        context.startActivity(intent)
+      } catch (e2: Exception) {
+        Log.w(TAG, "startActivity trampoline failed", e2)
+        notifyTileResult(context, "failed")
+      }
+    }
+  }
+
+  private fun tryReadShizukuText(): String? {
+    if (!shizukuListening) return null
+    val remote = shizukuService ?: return null
+    return try {
+      remote.primaryText?.trim()?.takeIf { it.isNotEmpty() }
+    } catch (_: RemoteException) {
+      null
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /** Called from the focused trampoline activity. */
+  fun readFocusedClipboardForQuickSend(context: Context) {
+    appContext = context.applicationContext
+    if (!isTileConnected(context)) {
+      notifyTileResult(context, "offline")
+      return
+    }
+
+    val cm =
+      context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    if (cm == null) {
+      notifyTileResult(context, "empty")
+      return
+    }
+    val clip =
+      try {
+        cm.primaryClip
+      } catch (_: SecurityException) {
+        null
+      }
+    if (clip == null || clip.itemCount <= 0) {
+      notifyTileResult(context, "empty")
+      return
+    }
+    val item = clip.getItemAt(0) ?: run {
+      notifyTileResult(context, "empty")
+      return
+    }
+
+    val text = item.coerceToText(context)?.toString()?.trim().orEmpty()
+    if (text.isNotEmpty() && !looksLikeOnlyUriLabel(text, item.uri)) {
+      deliverQuickSend(context, mapOf("kind" to "text", "text" to text))
+      return
+    }
+
+    val uri = item.uri
+    if (uri != null) {
+      val image = readUriAsImage(context, uri)
+      if (image != null) {
+        var payload = image.toMutableMap()
+        payload["kind"] = "image"
+        val size = (payload["size"] as? Number)?.toInt() ?: 0
+        if (size > MAX_QUICK_SEND_IMAGE_BYTES) {
+          val b64 = payload["dataBase64"] as? String
+          if (b64 != null) {
+            val compressed = compressJpegBase64(b64, MAX_QUICK_SEND_IMAGE_BYTES)
+            if (compressed == null) {
+              notifyTileResult(context, "failed")
+              return
+            }
+            payload = compressed.toMutableMap()
+            payload["kind"] = "image"
+          }
+        }
+        deliverQuickSend(context, payload)
+        return
+      }
+    }
+
+    notifyTileResult(context, "empty")
+  }
+
+  fun deliverQuickSend(context: Context, payload: Map<String, Any?>) {
+    appContext = context.applicationContext
+    val listener = onQuickSend
+    if (listener != null) {
+      Handler(Looper.getMainLooper()).post { listener.invoke(payload) }
+      return
+    }
+    // Process was cold — stash and wake the JS host.
+    writePendingQuickSend(context, payload)
+    wakeMainActivity(context)
+  }
+
+  fun consumePendingQuickSend(context: Context): Map<String, Any?>? {
+    val file = pendingQuickSendFile(context)
+    if (!file.exists()) return null
+    return try {
+      val json = JSONObject(file.readText())
+      file.delete()
+      jsonToPayload(json)
+    } catch (e: Exception) {
+      Log.w(TAG, "consumePendingQuickSend failed", e)
+      file.delete()
+      null
+    }
+  }
+
+  private fun writePendingQuickSend(context: Context, payload: Map<String, Any?>) {
+    try {
+      val file = pendingQuickSendFile(context)
+      file.parentFile?.mkdirs()
+      val json = JSONObject()
+      for ((k, v) in payload) {
+        json.put(k, v ?: JSONObject.NULL)
+      }
+      file.writeText(json.toString())
+    } catch (e: Exception) {
+      Log.w(TAG, "writePendingQuickSend failed", e)
+      notifyTileResult(context, "failed")
+    }
+  }
+
+  private fun pendingQuickSendFile(context: Context): File {
+    return File(File(context.cacheDir, "invx-clipboard"), PENDING_QUICK_SEND_FILE)
+  }
+
+  private fun jsonToPayload(json: JSONObject): Map<String, Any?> {
+    val out = mutableMapOf<String, Any?>()
+    val keys = json.keys()
+    while (keys.hasNext()) {
+      val key = keys.next()
+      val value = json.opt(key)
+      out[key] = if (value == JSONObject.NULL) null else value
+    }
+    return out
+  }
+
+  private fun wakeMainActivity(context: Context) {
+    try {
+      val launch =
+        context.packageManager.getLaunchIntentForPackage(context.packageName)
+      if (launch == null) {
+        notifyTileResult(context, "failed")
+        return
+      }
+      launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      launch.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+      context.startActivity(launch)
+    } catch (e: Exception) {
+      Log.w(TAG, "wakeMainActivity failed", e)
+      notifyTileResult(context, "failed")
     }
   }
 

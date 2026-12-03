@@ -115,8 +115,8 @@ bun run oauth:deploy:prod
 ### Platform & product constraints
 
 - **LAN vs away:** LAN pairing uses cleartext `ws://` on the local network (Android config supports this). Relay/MyFritz are for away-from-home, not a substitute for first-time LAN pairing.
-- **Android 10+ clipboard limits:** background clipboard reads are restricted. Prefer Share intent; auto sync requires foreground or Sync Keyboard IME (as designed).
-- **Mobile builds:** changes affecting native config/plugins (e.g. cleartext traffic, camera/permissions) require a native rebuild/dev client — Expo Go is not sufficient.
+- **Android 10+ clipboard limits:** background clipboard reads are restricted. Prefer Share intent; auto sync requires foreground or Sync Keyboard IME (as designed). The Send clipboard Quick Settings tile is an explicit send (active peer); it reads via Shizuku text when bound, otherwise a collapsed translucent trampoline activity.
+- **Mobile builds:** changes affecting native config/plugins (e.g. cleartext traffic, camera/permissions, Quick Settings `TileService`) require a native rebuild/dev client — Expo Go is not sufficient.
 - **Desktop tray behavior:** minimize/close hides to tray; release/startup behavior is intentional (see `docs/architecture.md`).
 - **Desktop updater / tag release:** push `vX.Y.Z` only when that version matches `apps/desktop/src-tauri/tauri.conf.json` (and the desktop `package.json` / `Cargo.toml`). Signing uses GitHub secrets `TAURI_SIGNING_PRIVATE_KEY` + `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; never commit `*.key` / the private key. Packaged builds pull `latest.json` from public GitHub Releases.
 

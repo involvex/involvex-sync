@@ -229,7 +229,9 @@ export function SettingsScreen() {
         <Text style={styles.muted}>
           Android 10+ blocks background clipboard reads. Use Share → involvex
           Sync, keep the app foreground, Sync Keyboard IME, or Shizuku (below)
-          when available.
+          when available. Add the Send clipboard Quick Settings tile for a
+          one-tap send to the active device (Android may show a clipboard-access
+          toast). Requires a native rebuild after install.
         </Text>
       </View>
 
