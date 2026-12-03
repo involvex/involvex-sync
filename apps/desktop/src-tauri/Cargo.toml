@@ -1,6 +1,6 @@
 [package]
 name = "involvex-sync-desktop"
-version = "0.1.2"
+version = "0.1.3"
 description = "involvex Sync desktop tray app"
 authors = ["involvex"]
 edition = "2021"
