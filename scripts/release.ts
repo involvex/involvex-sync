@@ -70,7 +70,10 @@ function parseArgs(argv: string[]): Args {
     increment = arg;
   }
 
-  if (!INCREMENTS.has(increment) && !/^\d+\.\d+\.\d+([.-].+)?$/.test(increment)) {
+  if (
+    !INCREMENTS.has(increment) &&
+    !/^\d+\.\d+\.\d+([.-].+)?$/.test(increment)
+  ) {
     die(
       `invalid increment '${increment}' (use patch|minor|major|prerelease|x.y.z)`,
     );
@@ -118,9 +121,10 @@ function groupCommits(subjects: string[]): Record<string, string[]> {
     Other: [] as string[],
   };
   for (const subject of subjects) {
-    const m = /^(feat|fix|docs|chore|refactor|test|ci|perf)(\(.+\))?:?\s*(.*)$/i.exec(
-      subject,
-    );
+    const m =
+      /^(feat|fix|docs|chore|refactor|test|ci|perf)(\(.+\))?:?\s*(.*)$/i.exec(
+        subject,
+      );
     const rest = (m?.[3] || subject).trim() || subject;
     const type = (m?.[1] || "").toLowerCase();
     if (type === "feat") groups.Features.push(rest);
@@ -151,7 +155,10 @@ function renderChangelogSection(
   return lines.join("\n");
 }
 
-async function syncDesktopVersions(version: string, dryRun: boolean): Promise<void> {
+async function syncDesktopVersions(
+  version: string,
+  dryRun: boolean,
+): Promise<void> {
   const tauri = (await Bun.file(TAURI_CONF).json()) as { version: string };
   tauri.version = version;
   if (!dryRun) {
@@ -159,10 +166,7 @@ async function syncDesktopVersions(version: string, dryRun: boolean): Promise<vo
   }
 
   let cargo = await Bun.file(CARGO_TOML).text();
-  cargo = cargo.replace(
-    /^version\s*=\s*"[^"]+"/m,
-    `version = "${version}"`,
-  );
+  cargo = cargo.replace(/^version\s*=\s*"[^"]+"/m, `version = "${version}"`);
   if (!dryRun) await Bun.write(CARGO_TOML, cargo);
 
   let lock = await Bun.file(CARGO_LOCK).text();
@@ -183,7 +187,9 @@ async function writeChangelog(
     ? await Bun.file(CHANGELOG).text()
     : "# Changelog\n\n";
   const withoutDup = existing.replace(
-    new RegExp(`## \\[${version.replace(/\./g, "\\.")}\\][\\s\\S]*?(?=\\n## |$)`),
+    new RegExp(
+      `## \\[${version.replace(/\./g, "\\.")}\\][\\s\\S]*?(?=\\n## |$)`,
+    ),
     "",
   );
   const headerMatch = /^(# Changelog\s*\n+)/.exec(withoutDup);
@@ -193,7 +199,8 @@ async function writeChangelog(
     /\n{3,}/g,
     "\n\n",
   );
-  if (!dryRun) await Bun.write(CHANGELOG, next.endsWith("\n") ? next : `${next}\n`);
+  if (!dryRun)
+    await Bun.write(CHANGELOG, next.endsWith("\n") ? next : `${next}\n`);
   return section;
 }
 
@@ -228,21 +235,17 @@ async function main(): Promise<void> {
     "--no-merges",
   ]);
   const subjects = log.stdout
-    ? log.stdout.split("\n").map((s) => s.trim()).filter(Boolean)
+    ? log.stdout
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean)
     : [];
 
-  const versionArgs = [
-    "pm",
-    "version",
-    args.increment,
-    "--no-git-tag-version",
-  ];
+  const versionArgs = ["pm", "version", args.increment, "--no-git-tag-version"];
   if (args.preid) versionArgs.push("--preid", args.preid);
   if (args.dryRun) versionArgs.push("--dry-run");
 
-  console.log(
-    `release: bun ${versionArgs.join(" ")} (in apps/desktop)`,
-  );
+  console.log(`release: bun ${versionArgs.join(" ")} (in apps/desktop)`);
   const bumped = await sh(["bun", ...versionArgs], { cwd: DESKTOP });
   const newVersion = (
     args.dryRun
@@ -252,7 +255,9 @@ async function main(): Promise<void> {
 
   if (!newVersion) die("could not determine new version");
 
-  console.log(`release: ${lastTag.stdout || "(no previous tag)"} → v${newVersion}`);
+  console.log(
+    `release: ${lastTag.stdout || "(no previous tag)"} → v${newVersion}`,
+  );
 
   await syncDesktopVersions(newVersion, args.dryRun);
   const section = await writeChangelog(newVersion, subjects, args.dryRun);

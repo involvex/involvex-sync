@@ -355,9 +355,9 @@ describe("MobileSession multi-host sockets", () => {
     expect(logs.some((l) => l.includes("failing over to relay"))).toBe(true);
     // Attempt counter must climb (not reset to zero on LAN fail) so a
     // both-down cycle still reaches the 60s cap.
-    expect(
-      logs.some((l) => /reconnect in 500ms \(attempt 1/.test(l)),
-    ).toBe(true);
+    expect(logs.some((l) => /reconnect in 500ms \(attempt 1/.test(l))).toBe(
+      true,
+    );
     session.disconnect();
   });
 
