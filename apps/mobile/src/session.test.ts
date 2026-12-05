@@ -5,6 +5,7 @@ import {
   encryptFrame,
   generateDeviceKeys,
   hashText,
+  parseFrame,
   serializeFrame,
   type DeviceKeys,
   type PeerPublicKeys,
@@ -67,8 +68,10 @@ function installFakeWebSocket(): void {
       this.sent.push(data);
     }
     close() {
+      if (this.closed) return;
       this.closed = true;
       this.readyState = FakeWebSocket.CLOSED;
+      this.onclose?.({});
     }
   };
 }
@@ -350,6 +353,37 @@ describe("MobileSession multi-host sockets", () => {
     expect(relay?.url).toContain("wss://relay.test/ws");
     expect(relay?.url).toContain(`self=${encodeURIComponent(phone.deviceId)}`);
     expect(logs.some((l) => l.includes("failing over to relay"))).toBe(true);
+    // Attempt counter must climb (not reset to zero on LAN fail) so a
+    // both-down cycle still reaches the 60s cap.
+    expect(
+      logs.some((l) => /reconnect in 500ms \(attempt 1/.test(l)),
+    ).toBe(true);
+    session.disconnect();
+  });
+
+  test("disconnected status string does not imply anyOpen", async () => {
+    const MobileSession = await loadSession();
+    const statuses: string[] = [];
+    const phone = generateDeviceKeys();
+    const session = new MobileSession(stored(phone, "Phone"), {
+      onShareUrl: () => {},
+      onClipboard: () => {},
+      onStatus: (s) => statuses.push(s),
+      onLog: () => {},
+    });
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Desk", "192.168.1.10")], lanTransport);
+    session.connectAll();
+    await flush();
+    expect(session.anyOpen).toBe(true);
+    const lan = sockets[0];
+    if (!lan) throw new Error("expected lan socket");
+    lan.readyState = 3;
+    lan.onclose?.({});
+    await flush();
+    expect(session.anyOpen).toBe(false);
+    expect(statuses.some((s) => s.includes("disconnected"))).toBe(true);
+    expect("disconnected".includes("connected")).toBe(true);
     session.disconnect();
   });
 
@@ -380,5 +414,44 @@ describe("MobileSession multi-host sockets", () => {
     expect(parsed.kind).toBe("involvex-sync-pair-request");
     expect(parsed.device?.deviceId).toBe(phone.deviceId);
     expect(logs).toContain("pair request sent");
+  });
+
+  test("replies to desktop ping with pong echo", async () => {
+    const MobileSession = await loadSession();
+    const phone = generateDeviceKeys();
+    const session = new MobileSession(stored(phone, "Phone"), {
+      onShareUrl: () => {},
+      onClipboard: () => {},
+      onStatus: () => {},
+      onLog: () => {},
+    });
+    const desk = generateDeviceKeys();
+    session.setPeers([peer(desk, "Desk", "192.168.1.10")], lanTransport);
+    session.connectAll();
+    await flush();
+    const ws = sockets[0];
+    if (!ws) throw new Error("expected socket");
+    const ts = Date.now();
+    const frame = encryptFrame(
+      {
+        v: 1,
+        id: "desktop-ping",
+        from: desk.deviceId,
+        ts: Date.now(),
+        payload: { type: "ping" as const, ts },
+      },
+      desk,
+      peerKeys(phone),
+    );
+    await session.handleIncomingRaw(serializeFrame(frame), desk.deviceId);
+    const pongRaw = ws.sent.at(-1);
+    if (!pongRaw) throw new Error("expected pong");
+    const pongFrame = parseFrame(pongRaw);
+    expect(pongFrame).not.toBeNull();
+    if (!pongFrame) return;
+    const opened = decryptFrame(pongFrame, desk, peerKeys(phone));
+    expect(opened).toMatchObject({ ok: true });
+    if (!opened.ok) return;
+    expect(opened.body.payload).toEqual({ type: "pong", ts });
   });
 });

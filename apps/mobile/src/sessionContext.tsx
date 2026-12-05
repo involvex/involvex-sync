@@ -353,6 +353,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<TransportMode>("lan");
   const [pairPaste, setPairPaste] = useState("");
   const [status, setStatus] = useState("idle");
+  /** True when any paired host socket is open — never derived from status text. */
+  const [linkUp, setLinkUp] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
   const [transferProgress, setTransferProgress] = useState<{
     transferId: string;
@@ -1037,6 +1039,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       onStatus: (nextStatus) => {
         setStatus(nextStatus);
+        setLinkUp(sessionRef.current?.anyOpen ?? false);
         if (
           pairingPhaseRef.current === "connecting" &&
           nextStatus.startsWith("connected")
@@ -1345,7 +1348,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           file.uri,
           MAX_CHUNKED_FILE_BYTES,
         );
-        s.sendFile({
+        await s.sendFile({
           name: shared.name,
           mimeType: shared.mimeType,
           data: fromBase64(shared.dataBase64),
@@ -1373,6 +1376,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     session?.disconnect();
     void stopKeepalive();
     setStatus("idle");
+    setLinkUp(false);
     log("pairing cancelled");
   }
 
@@ -1458,6 +1462,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     session?.disconnect();
     void stopKeepalive();
     setStatus("idle");
+    setLinkUp(false);
   }
 
   function pairWithNearby(svc: DiscoveredService): void {
@@ -1630,7 +1635,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       });
       // Decode once, then stream chunks (avoid keeping full-file base64 + chunks[]).
       const data = fromBase64(dataBase64);
-      s.sendFile({
+      await s.sendFile({
         name: asset.name,
         mimeType: asset.mimeType || "application/octet-stream",
         data,
@@ -2063,6 +2068,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         void getSharedFiles().then((files) => {
           if (files.length) setPendingFiles(files);
         });
+        const session = sessionRef.current;
+        if (session) {
+          if (!session.anyOpen) {
+            session.preferLanNext();
+            session.connectAll();
+          } else {
+            session.probeLan();
+          }
+          setLinkUp(session.anyOpen);
+        }
         // Android 15 stops dataSync FGS after ~6h background; bringing the
         // app forward resets the quota — restart keepalive if still connected.
         if (connectedRef.current) {
@@ -2117,8 +2132,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       })
     : "";
 
-  const connected =
-    status.startsWith("connected") || status.includes("connected");
+  const connected = linkUp;
   connectedRef.current = connected;
 
   useEffect(() => {
@@ -2199,7 +2213,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setFolderSyncStatus(`syncing ${label}…`);
         try {
           const file = await readWatchFile(item);
-          s.sendFile({
+          await s.sendFile({
             name: file.name,
             mimeType: file.mimeType,
             data: file.data,

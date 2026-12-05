@@ -29,6 +29,8 @@ pub struct ControlPeer {
     pub device_id: String,
     pub name: String,
     pub connected: bool,
+    #[serde(default)]
+    pub rtt_ms: Option<u32>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -59,6 +61,7 @@ struct StatusBody {
     lan_port: u16,
     window_visible: bool,
     active_peer_id: Option<String>,
+    active_peer_rtt_ms: Option<u32>,
     peer_count: usize,
 }
 
@@ -134,6 +137,13 @@ async fn handle(
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
             let snap_guard = snap.lock();
+            let active_peer_rtt_ms = snap_guard.active_peer_id.as_ref().and_then(|id| {
+                snap_guard
+                    .peers
+                    .iter()
+                    .find(|p| &p.device_id == id)
+                    .and_then(|p| p.rtt_ms)
+            });
             let body = StatusBody {
                 ok: true,
                 control: true,
@@ -143,6 +153,7 @@ async fn handle(
                 lan_port: ws.port,
                 window_visible: visible,
                 active_peer_id: snap_guard.active_peer_id.clone(),
+                active_peer_rtt_ms,
                 peer_count: snap_guard.peers.len(),
             };
             (

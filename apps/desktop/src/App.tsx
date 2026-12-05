@@ -281,6 +281,7 @@ export default function App() {
   const secretUpsertTimerRef = useRef<number | null>(null);
   const [firewallMsg, setFirewallMsg] = useState<string>("");
   const [relayStatus, setRelayStatus] = useState<string>("off");
+  const [activeRttMs, setActiveRttMs] = useState<number | null>(null);
   const [relayEnabled, setRelayEnabled] = useState(
     () => loadSettings().relayEnabled,
   );
@@ -397,6 +398,12 @@ export default function App() {
   }, [settings.theme]);
 
   const log = useCallback((line: string) => {
+    if (
+      !settingsRef.current.logKeepalive &&
+      (line === "recv ping" || line === "recv pong")
+    ) {
+      return;
+    }
     const stamp = new Date().toLocaleTimeString(undefined, {
       hour: "2-digit",
       minute: "2-digit",
@@ -650,6 +657,11 @@ export default function App() {
       onRelayError: (error) => {
         toast(`Relay: ${error}`, "err");
       },
+      onRtt: (deviceId, rttMs) => {
+        if (sessionRef.current?.activeDeviceId === deviceId) {
+          setActiveRttMs(rttMs);
+        }
+      },
       onNotificationMirror: async (note) => {
         if (!settingsRef.current.showPhoneNotifications) {
           log(`notif (ignored): ${note.title}`);
@@ -822,7 +834,22 @@ export default function App() {
     if (!session) return;
     session.setPeers(peers);
     session.setActivePeer(activePeerId);
+    if (activePeerId) {
+      setActiveRttMs(session.rttFor(activePeerId) ?? null);
+    } else {
+      setActiveRttMs(null);
+    }
   }, [session, peers, activePeerId]);
+
+  useEffect(() => {
+    if (!session) return;
+    // Sample RTT about once a minute — enough for the badge, quiet for logs.
+    void session.sendPing().catch(() => {});
+    const id = window.setInterval(() => {
+      void session.sendPing().catch(() => {});
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [session, activePeerId]);
 
   // Load the adb device list once when the user opens the commands tab.
   useEffect(() => {
@@ -1303,6 +1330,7 @@ export default function App() {
         connected:
           s?.connIdFor(p.deviceId) !== undefined ||
           (live && p.deviceId === activePeerId),
+        rttMs: s?.rttFor(p.deviceId) ?? null,
       })),
       notes: notes.map((n) => ({
         id: n.id,
@@ -2882,6 +2910,11 @@ export default function App() {
                     ? "Paired · offline"
                     : "No peer"}
             </span>
+            {live && activeRttMs != null ? (
+              <span className={`pill ${activeRttMs < 200 ? "live" : "warn"}`}>
+                RTT {activeRttMs} ms
+              </span>
+            ) : null}
           </div>
         </header>
 
@@ -4332,6 +4365,27 @@ export default function App() {
 
         <details className="card log" open={logs.length > 0}>
           <summary>Activity ({logs.length})</summary>
+          <div className="row" style={{ marginBottom: "0.5rem" }}>
+            <label className="row" style={{ gap: "0.4rem" }}>
+              <input
+                type="checkbox"
+                checked={settings.logKeepalive}
+                onChange={(e) => {
+                  const next = saveSettings({ logKeepalive: e.target.checked });
+                  setSettings(next);
+                }}
+              />
+              Log ping/pong
+            </label>
+            <button
+              type="button"
+              className="ghost"
+              disabled={logs.length === 0}
+              onClick={() => setLogs([])}
+            >
+              Clear logs
+            </button>
+          </div>
           <ul>
             {logs.map((entry) => (
               <li key={entry.id} className="mono small">

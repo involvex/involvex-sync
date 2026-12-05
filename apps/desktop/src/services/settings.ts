@@ -75,6 +75,8 @@ export type DesktopSettings = {
    * fallback). Persisted so a reboot still dials the relay.
    */
   relayEnabled: boolean;
+  /** Log application ping/pong keepalive lines in Activity. Default false. */
+  logKeepalive: boolean;
 };
 
 const defaults: DesktopSettings = {
@@ -96,6 +98,7 @@ const defaults: DesktopSettings = {
   scrcpyExtraArgs: "",
   allowRemoteAdbScreencap: false,
   relayEnabled: false,
+  logKeepalive: false,
 };
 
 function parseTheme(value: unknown): ThemePreference {

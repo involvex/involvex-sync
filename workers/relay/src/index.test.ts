@@ -11,6 +11,7 @@ import {
   FILE_CHUNK_BYTES,
 } from "@involvex/protocol";
 import {
+  decideRestoredSocket,
   guessSelfId,
   normalizePairId,
   resolveDeviceId,
@@ -73,6 +74,57 @@ describe("resolveDeviceId", () => {
   });
 });
 
+describe("decideRestoredSocket", () => {
+  test("admits only when admitted is true", () => {
+    expect(
+      decideRestoredSocket({
+        deviceId: "phone",
+        roomId: "a:b",
+        admitted: true,
+        connectedAt: 1,
+      }),
+    ).toEqual({ kind: "admit", deviceId: "phone" });
+  });
+
+  test("pending attachments stay pending so hello is still required", () => {
+    expect(
+      decideRestoredSocket({
+        deviceId: "phone",
+        roomId: "a:b",
+        admitted: false,
+        connectedAt: 42,
+      }),
+    ).toEqual({
+      kind: "pending",
+      deviceId: "phone",
+      roomId: "a:b",
+      connectedAt: 42,
+    });
+  });
+
+  test("missing or invalid attachments close the socket", () => {
+    expect(decideRestoredSocket(null)).toEqual({ kind: "close" });
+    expect(decideRestoredSocket(undefined)).toEqual({ kind: "close" });
+    expect(decideRestoredSocket({})).toEqual({ kind: "close" });
+    expect(
+      decideRestoredSocket({
+        deviceId: "a:b",
+        roomId: "a:b",
+        admitted: true,
+        connectedAt: 1,
+      }),
+    ).toEqual({ kind: "close" });
+    expect(
+      decideRestoredSocket({
+        deviceId: "phone",
+        roomId: "",
+        admitted: true,
+        connectedAt: 1,
+      }),
+    ).toEqual({ kind: "close" });
+  });
+});
+
 describe("guessSelfId (legacy fallback)", () => {
   test("first connector takes the free half", () => {
     expect(guessSelfId("a:b", room())).toBe("a");
@@ -99,8 +151,9 @@ describe("relay frame sizing", () => {
   test("a sealed max chunk is under the live cap and over the queue cap", () => {
     const a = generateDeviceKeys();
     const b = generateDeviceKeys();
+    // Zero-filled bytes are enough here — the test only cares about sealed size,
+    // and randomizing 64 KiB can be slow enough to hit Bun's 5s per-test cap.
     const chunk = new Uint8Array(FILE_CHUNK_BYTES);
-    crypto.getRandomValues(chunk);
     const raw = serializeFrame(
       encryptFrame(
         fileChunkBody(

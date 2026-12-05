@@ -32,9 +32,42 @@ type PendingSession = {
   connectedAt: number;
 };
 
+/** Per-socket state that survives Durable Object hibernation. */
+export type SocketAttachment = {
+  deviceId: string;
+  roomId: string;
+  admitted: boolean;
+  connectedAt: number;
+};
+
+export type RestoreDecision =
+  | { kind: "admit"; deviceId: string }
+  | { kind: "pending"; deviceId: string; roomId: string; connectedAt: number }
+  | { kind: "close" };
+
 const HELLO_TIMEOUT_MS = 15_000;
 
 export { normalizePairId };
+
+/**
+ * Decide how to place a hibernated WebSocket back into `sessions` / `pending`.
+ * Only an attachment with `admitted: true` re-enters the live map — a
+ * `pending:` accept tag alone must never skip the hello check.
+ */
+export function decideRestoredSocket(attachment: unknown): RestoreDecision {
+  if (!attachment || typeof attachment !== "object") return { kind: "close" };
+  const raw = attachment as Record<string, unknown>;
+  const deviceId =
+    typeof raw.deviceId === "string" ? sanitizeId(raw.deviceId) : "";
+  const roomId = typeof raw.roomId === "string" ? raw.roomId.trim() : "";
+  const connectedAt =
+    typeof raw.connectedAt === "number" && Number.isFinite(raw.connectedAt)
+      ? raw.connectedAt
+      : 0;
+  if (!deviceId || !roomId) return { kind: "close" };
+  if (raw.admitted === true) return { kind: "admit", deviceId };
+  return { kind: "pending", deviceId, roomId, connectedAt };
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -81,6 +114,70 @@ export class PairRoom implements DurableObject {
 
   constructor(state: DurableObjectState, _env: Env) {
     this.state = state;
+    // Hibernation drops in-memory maps. Rebuild from attachments before any
+    // webSocketMessage / alarm can run against an empty room.
+    this.state.blockConcurrencyWhile(async () => {
+      this.restoreFromHibernation();
+    });
+  }
+
+  private restoreFromHibernation(): void {
+    let needHelloAlarm = false;
+    for (const ws of this.state.getWebSockets()) {
+      let attachment: unknown = null;
+      try {
+        attachment = ws.deserializeAttachment();
+      } catch {
+        attachment = null;
+      }
+      const decision = decideRestoredSocket(attachment);
+      if (decision.kind === "admit") {
+        this.sessions.set(decision.deviceId, ws);
+        continue;
+      }
+      if (decision.kind === "pending") {
+        this.pending.set(ws, {
+          ws,
+          deviceId: decision.deviceId,
+          roomId: decision.roomId,
+          connectedAt: decision.connectedAt || Date.now(),
+        });
+        needHelloAlarm = true;
+        continue;
+      }
+      // No usable attachment: force a client reconnect + hello.
+      try {
+        ws.close(1000, "session reset");
+      } catch {
+        /* ignore */
+      }
+    }
+    if (needHelloAlarm) {
+      void this.state.storage.setAlarm(Date.now() + HELLO_TIMEOUT_MS);
+    }
+  }
+
+  private readPending(ws: WebSocket): PendingSession | undefined {
+    const cached = this.pending.get(ws);
+    if (cached) return cached;
+    // After hibernation the in-memory map may be empty while the attachment
+    // still says this socket is waiting for hello.
+    let attachment: unknown = null;
+    try {
+      attachment = ws.deserializeAttachment();
+    } catch {
+      return undefined;
+    }
+    const decision = decideRestoredSocket(attachment);
+    if (decision.kind !== "pending") return undefined;
+    const pending: PendingSession = {
+      ws,
+      deviceId: decision.deviceId,
+      roomId: decision.roomId,
+      connectedAt: decision.connectedAt || Date.now(),
+    };
+    this.pending.set(ws, pending);
+    return pending;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -102,11 +199,19 @@ export class PairRoom implements DurableObject {
     // Do not replace the live session yet — wait for a verified hello so a
     // client that only knows the two device ids cannot take the room.
     this.state.acceptWebSocket(server, [`pending:${deviceId}`]);
+    const connectedAt = Date.now();
+    const attachment: SocketAttachment = {
+      deviceId,
+      roomId,
+      admitted: false,
+      connectedAt,
+    };
+    server.serializeAttachment(attachment);
     this.pending.set(server, {
       ws: server,
       deviceId,
       roomId,
-      connectedAt: Date.now(),
+      connectedAt,
     });
 
     // Drop pending sockets that never hello.
@@ -117,6 +222,12 @@ export class PairRoom implements DurableObject {
 
   async alarm(): Promise<void> {
     const now = Date.now();
+    // Rebuild pending from attachments if the map was emptied by hibernation.
+    if (this.pending.size === 0) {
+      for (const ws of this.state.getWebSockets()) {
+        this.readPending(ws);
+      }
+    }
     for (const [ws, pending] of this.pending) {
       if (now - pending.connectedAt < HELLO_TIMEOUT_MS) continue;
       this.pending.delete(ws);
@@ -140,7 +251,7 @@ export class PairRoom implements DurableObject {
     const raw =
       typeof message === "string" ? message : new TextDecoder().decode(message);
 
-    const pending = this.pending.get(ws);
+    const pending = this.readPending(ws);
     if (pending) {
       await this.handleHello(ws, pending, raw);
       return;
@@ -236,6 +347,12 @@ export class PairRoom implements DurableObject {
       }
     }
     this.sessions.set(pending.deviceId, ws);
+    ws.serializeAttachment({
+      deviceId: pending.deviceId,
+      roomId: pending.roomId,
+      admitted: true,
+      connectedAt: pending.connectedAt,
+    } satisfies SocketAttachment);
 
     try {
       ws.send(JSON.stringify({ ok: "hello" }));

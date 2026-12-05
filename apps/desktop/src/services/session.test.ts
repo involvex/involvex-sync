@@ -86,6 +86,33 @@ function clipPayload(text: string) {
   return { type: "clipboard_update" as const, text, hash: hashText(text) };
 }
 
+/** Map a peer onto a socket. Clears the automatic pong reply from `sent`. */
+async function identifyOn(
+  session: SyncSession,
+  from: DeviceKeys,
+  desk: DeviceKeys,
+  connId: number,
+): Promise<void> {
+  await session.handleIncomingRaw(
+    serializeFrame(
+      encryptFrame(
+        {
+          v: 1,
+          id: `id-${from.deviceId}-${connId}`,
+          from: from.deviceId,
+          ts: Date.now(),
+          payload: pingPayload(),
+        },
+        from,
+        peerKeys(desk),
+      ),
+    ),
+    connId,
+  );
+  sent.length = 0;
+  relaySent.length = 0;
+}
+
 /** Minimal capture of what the session was asked to do. */
 function harness() {
   const logs: string[] = [];
@@ -102,6 +129,69 @@ function harness() {
 }
 
 describe("SyncSession peer routing", () => {
+  test("replies to ping with a pong on the same peer socket", async () => {
+    const { session, desk, logs } = harness();
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone")]);
+    session.setActivePeer(a.deviceId);
+    const ts = 42_000;
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "ping-1",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: pingPayload(ts),
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      7,
+    );
+    expect(logs).toContain("recv ping");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.cmd).toBe("ws_send_to");
+    expect(sent[0]?.connId).toBe(7);
+    const frame = parseFrame(sent[0]!.message);
+    const opened = decryptFrame(frame!, a, peerKeys(desk));
+    expect(opened).toMatchObject({
+      ok: true,
+    });
+    if (!opened.ok) throw new Error("expected pong");
+    expect(opened.body.payload).toEqual({ type: "pong", ts });
+  });
+
+  test("records RTT from pong payload ts", async () => {
+    const { session, desk } = harness();
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone")]);
+    session.setActivePeer(a.deviceId);
+    const sentAt = Date.now() - 30;
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "pong-1",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: { type: "pong" as const, ts: sentAt },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      7,
+    );
+    const rtt = session.rttFor(a.deviceId);
+    expect(typeof rtt).toBe("number");
+    expect(rtt ?? 0).toBeGreaterThanOrEqual(0);
+    expect(rtt ?? 0).toBeLessThan(5_000);
+  });
+
   test("seals outbound frames for the active peer only", async () => {
     const { session, desk } = harness();
     const a = generateDeviceKeys();
@@ -109,22 +199,7 @@ describe("SyncSession peer routing", () => {
     session.setPeers([peer(a, "Phone"), peer(b, "Laptop")]);
     session.setActivePeer(a.deviceId);
     // A identifies itself on connect, so the send can be socket-targeted.
-    await session.handleIncomingRaw(
-      serializeFrame(
-        encryptFrame(
-          {
-            v: 1,
-            id: "a1",
-            from: a.deviceId,
-            ts: Date.now(),
-            payload: pingPayload(),
-          },
-          a,
-          peerKeys(desk),
-        ),
-      ),
-      3,
-    );
+    await identifyOn(session, a, desk, 3);
 
     await session.sendClipboard("hello");
 
@@ -147,38 +222,8 @@ describe("SyncSession peer routing", () => {
     session.setPeers([peer(a, "Phone"), peer(b, "Laptop")]);
     session.setActivePeer(a.deviceId);
     // Both devices identify themselves as soon as they connect.
-    await session.handleIncomingRaw(
-      serializeFrame(
-        encryptFrame(
-          {
-            v: 1,
-            id: "a1",
-            from: a.deviceId,
-            ts: Date.now(),
-            payload: pingPayload(),
-          },
-          a,
-          peerKeys(desk),
-        ),
-      ),
-      3,
-    );
-    await session.handleIncomingRaw(
-      serializeFrame(
-        encryptFrame(
-          {
-            v: 1,
-            id: "b1",
-            from: b.deviceId,
-            ts: Date.now(),
-            payload: pingPayload(),
-          },
-          b,
-          peerKeys(desk),
-        ),
-      ),
-      8,
-    );
+    await identifyOn(session, a, desk, 3);
+    await identifyOn(session, b, desk, 8);
 
     await session.sendClipboard("one");
     session.setActivePeer(b.deviceId);
@@ -303,18 +348,7 @@ describe("SyncSession peer routing", () => {
     session.setRelaySender((raw) => relaySent.push(raw));
 
     // Map A to a socket, then kill it so every send must use the relay.
-    const frame = encryptFrame(
-      {
-        v: 1,
-        id: "abc",
-        from: a.deviceId,
-        ts: Date.now(),
-        payload: pingPayload(),
-      },
-      a,
-      peerKeys(desk),
-    );
-    await session.handleIncomingRaw(serializeFrame(frame), 6);
+    await identifyOn(session, a, desk, 6);
     failSendTo = true;
 
     await session.sendShareUrl("https://example.com/shared");
@@ -553,22 +587,7 @@ describe("SyncSession peer routing", () => {
       [a, 3],
       [b, 4],
     ] as const) {
-      await session.handleIncomingRaw(
-        serializeFrame(
-          encryptFrame(
-            {
-              v: 1,
-              id: `ping-${connId}`,
-              from: keys.deviceId,
-              ts: Date.now(),
-              payload: pingPayload(),
-            },
-            keys,
-            peerKeys(desk),
-          ),
-        ),
-        connId,
-      );
+      await identifyOn(session, keys, desk, connId);
     }
 
     await session.sendNoteUpsert({
@@ -674,22 +693,7 @@ describe("SyncSession peer routing", () => {
       [a, 3],
       [b, 4],
     ] as const) {
-      await session.handleIncomingRaw(
-        serializeFrame(
-          encryptFrame(
-            {
-              v: 1,
-              id: `ping-${connId}`,
-              from: keys.deviceId,
-              ts: Date.now(),
-              payload: pingPayload(),
-            },
-            keys,
-            peerKeys(desk),
-          ),
-        ),
-        connId,
-      );
+      await identifyOn(session, keys, desk, connId);
     }
 
     sent.length = 0;
@@ -722,22 +726,7 @@ describe("SyncSession peer routing", () => {
     session.setPeers([peer(a, "Phone"), peer(b, "Laptop")]);
     session.setActivePeer(a.deviceId);
     // Only A has a live socket mapping.
-    await session.handleIncomingRaw(
-      serializeFrame(
-        encryptFrame(
-          {
-            v: 1,
-            id: "a1",
-            from: a.deviceId,
-            ts: Date.now(),
-            payload: pingPayload(),
-          },
-          a,
-          peerKeys(desk),
-        ),
-      ),
-      9,
-    );
+    await identifyOn(session, a, desk, 9);
 
     await session.sendNoteUpsert({
       id: "n2",

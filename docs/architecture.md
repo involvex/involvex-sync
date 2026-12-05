@@ -230,6 +230,11 @@ supported topology. Each pairing is an independent, symmetric relationship.
   `involvex-sync-relay-hello` (Ed25519 over room id + nonce). The worker pins
   the first verified public key per device id and rejects a takeover that
   only knows the two device ids.
+- **Relay hibernation:** admitted sockets store
+  `{ deviceId, roomId, admitted, connectedAt }` via `serializeAttachment`.
+  On Durable Object wake the constructor rebuilds `sessions` from
+  `getWebSockets()`; sockets without an admitted attachment are closed so
+  the client reconnects and hellos. Pending sockets keep waiting for hello.
 - **Relay limits:** live forward accepts sealed frames up to ~256 KiB (a
   sealed 64 KiB `file_chunk`). The offline mailbox only stores small frames
   (≤8 KiB) so a photo cannot evict clipboard/link/note messages. Prefer LAN

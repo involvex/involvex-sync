@@ -26,6 +26,7 @@ import {
   clipboardHistoryDeleteBody,
   clipboardHistoryUpsertBody,
   clipboardUpdateBody,
+  createMessageBody,
   decryptFrame,
   encryptFrame,
   fileAbortBody,
@@ -185,6 +186,8 @@ export type SessionHandlers = {
   }) => void;
   /** Worker / relay rejected a frame (e.g. too large). */
   onRelayError?: (error: string) => void;
+  /** Latest app-level RTT sample for one peer. */
+  onRtt?: (deviceId: string, rttMs: number) => void;
   onLog: (line: string) => void;
 };
 
@@ -205,6 +208,8 @@ export class SyncSession {
    * the device the user selected.
    */
   private connByDevice = new Map<string, number>();
+  /** Last measured application RTT per peer, in ms. */
+  private rttByDevice = new Map<string, number>();
   /**
    * Pair requests waiting for a decision, each tagged with the socket it
    * arrived on: the accept/reject must go back the same way.
@@ -261,6 +266,9 @@ export class SyncSession {
     for (const deviceId of this.connByDevice.keys()) {
       if (!this.peerMap.has(deviceId)) this.connByDevice.delete(deviceId);
     }
+    for (const deviceId of this.rttByDevice.keys()) {
+      if (!this.peerMap.has(deviceId)) this.rttByDevice.delete(deviceId);
+    }
   }
 
   /** Upsert one pairing. `active` makes it the send target. */
@@ -290,6 +298,7 @@ export class SyncSession {
   removePeer(deviceId: string): void {
     this.peerMap.delete(deviceId);
     this.connByDevice.delete(deviceId);
+    this.rttByDevice.delete(deviceId);
     if (this.activePeerId === deviceId) {
       const next = this.peerMap.keys().next();
       this.activePeerId = next.done ? null : next.value;
@@ -306,6 +315,7 @@ export class SyncSession {
   clearPeer(): void {
     this.peerMap.clear();
     this.connByDevice.clear();
+    this.rttByDevice.clear();
     this.activePeerId = null;
     this.peer = null;
     this.pendingPairs = [];
@@ -319,8 +329,22 @@ export class SyncSession {
   /** Forget every mapping that pointed at a socket the hub just dropped. */
   forgetConn(connId: number): void {
     for (const [deviceId, id] of this.connByDevice) {
-      if (id === connId) this.connByDevice.delete(deviceId);
+      if (id === connId) {
+        this.connByDevice.delete(deviceId);
+        this.rttByDevice.delete(deviceId);
+      }
     }
+  }
+
+  /** Last known RTT for one peer (application ping/pong), if measured. */
+  rttFor(deviceId: string): number | undefined {
+    return this.rttByDevice.get(deviceId);
+  }
+
+  /** Last known RTT for the active peer. */
+  activeRtt(): number | undefined {
+    if (!this.activePeerId) return undefined;
+    return this.rttByDevice.get(this.activePeerId);
   }
 
   /**
@@ -785,8 +809,31 @@ export class SyncSession {
         );
         break;
       }
-      case "ping":
+      case "ping": {
+        this.handlers.onLog("recv ping");
+        const peer = this.peerMap.get(body.from);
+        if (peer) {
+          void this.sendEncryptedTo(
+            body.from,
+            peer,
+            createMessageBody(
+              this.local.deviceId,
+              { type: "pong", ts: payload.ts },
+              body.from,
+            ),
+          );
+        }
+        break;
+      }
       case "pong":
+        // RTT is measured from a desktop-originated ping ts echoed by mobile.
+        if (Number.isFinite(payload.ts)) {
+          const rtt = Math.max(0, Date.now() - payload.ts);
+          this.rttByDevice.set(body.from, rtt);
+          this.handlers.onRtt?.(body.from, rtt);
+        }
+        this.handlers.onLog("recv pong");
+        break;
       case "pair_ack":
         this.handlers.onLog(`recv ${payload.type}`);
         break;
@@ -1090,6 +1137,17 @@ export class SyncSession {
   async sendFindPhone(durationMs = 30_000): Promise<void> {
     await this.sendBody(
       findPhoneBody(this.local.deviceId, durationMs, this.peer?.deviceId),
+    );
+  }
+
+  /** Application-level ping for RTT measurement (desktop ts echoed by phone). */
+  async sendPing(): Promise<void> {
+    await this.sendBody(
+      createMessageBody(
+        this.local.deviceId,
+        { type: "ping", ts: Date.now() },
+        this.peer?.deviceId,
+      ),
     );
   }
 

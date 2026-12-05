@@ -19,6 +19,7 @@ type Status = {
   lanPort?: number;
   windowVisible?: boolean;
   activePeerId?: string | null;
+  activePeerRttMs?: number | null;
   peerCount?: number;
   error?: string;
 };
@@ -201,8 +202,10 @@ async function main(): Promise<void> {
       st.peerCount != null
         ? ` · ${st.peerCount} paired${st.activePeerId ? ` · active ${st.activePeerId}` : ""}`
         : "";
+    const rttInfo =
+      st.activePeerRttMs != null ? ` · rtt ${st.activePeerRttMs}ms` : "";
     console.log(
-      `desktop ok · lan :${st.lanPort ?? "?"} · ${peer}${peerInfo} · window ${st.windowVisible ? "visible" : "hidden"}`,
+      `desktop ok · lan :${st.lanPort ?? "?"} · ${peer}${peerInfo}${rttInfo} · window ${st.windowVisible ? "visible" : "hidden"}`,
     );
     return;
   }

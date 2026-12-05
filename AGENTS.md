@@ -170,6 +170,7 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - Android share can double-fire via `onShareText` plus `getSharedText`/AppState; dedupe before `sendShareUrl`.
 - Explicit clipboard Send (UI/tray/history) must allow relay like other payloads and bypass LoopGuard so post-receive echoes are not silently dropped.
 - Local `desktop:build` loads gitignored `apps/desktop/src-tauri/updater.key` when `TAURI_SIGNING_PRIVATE_KEY` is unset (updater artifacts need the private key whenever the public key is configured).
+- Relay PairRoom must restore admitted sockets from WebSocket attachments after Durable Object hibernation; in-memory `sessions` alone is wiped on wake.
 
 ### Sources used
 

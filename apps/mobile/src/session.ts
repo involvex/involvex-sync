@@ -63,6 +63,14 @@ import { type TransportConfig, resolveWsUrl } from "./transport";
 const RECONNECT_BASE_MS = 2_500;
 const RECONNECT_MAX_MS = 60_000;
 const RECONNECT_MAX_ATTEMPTS = 8;
+/** Abort a hung CONNECTING dial so onclose can fail over. */
+const DIAL_TIMEOUT_MS = 5_000;
+/** Application ping cadence (matches desktop WS heartbeat). */
+const PING_INTERVAL_MS = 15_000;
+/** Close after this much silence — armed only after the first pong. */
+const PEER_SILENCE_MS = 75_000;
+/** While on relay at home, probe LAN about once a minute. */
+const LAN_PROBE_MS = 60_000;
 
 export type ConnPath = "lan" | "relay";
 
@@ -78,6 +86,12 @@ type PeerConn = {
   ready: boolean;
   reconnectAttempts: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
+  dialTimer: ReturnType<typeof setTimeout> | null;
+  pingTimer: ReturnType<typeof setInterval> | null;
+  silenceTimer: ReturnType<typeof setTimeout> | null;
+  lanProbeTimer: ReturnType<typeof setTimeout> | null;
+  /** Desktop replied to an application ping — silence reaping is safe. */
+  sawPong: boolean;
 };
 
 export type RemoteCommandRequest = {
@@ -236,6 +250,11 @@ export class MobileSession {
           ready: false,
           reconnectAttempts: 0,
           reconnectTimer: null,
+          dialTimer: null,
+          pingTimer: null,
+          silenceTimer: null,
+          lanProbeTimer: null,
+          sawPong: false,
         });
       }
     }
@@ -270,9 +289,22 @@ export class MobileSession {
     this.peer = conn?.keys ?? null;
   }
 
-  private teardownConn(conn: PeerConn): void {
+  private clearConnTimers(conn: PeerConn): void {
     if (conn.reconnectTimer) clearTimeout(conn.reconnectTimer);
     conn.reconnectTimer = null;
+    if (conn.dialTimer) clearTimeout(conn.dialTimer);
+    conn.dialTimer = null;
+    if (conn.pingTimer) clearInterval(conn.pingTimer);
+    conn.pingTimer = null;
+    if (conn.silenceTimer) clearTimeout(conn.silenceTimer);
+    conn.silenceTimer = null;
+    if (conn.lanProbeTimer) clearTimeout(conn.lanProbeTimer);
+    conn.lanProbeTimer = null;
+  }
+
+  private teardownConn(conn: PeerConn): void {
+    this.clearConnTimers(conn);
+    conn.sawPong = false;
     if (conn.ws) {
       conn.ws.onclose = null;
       conn.ws.onerror = null;
@@ -313,8 +345,40 @@ export class MobileSession {
       ready: false,
       reconnectAttempts: 0,
       reconnectTimer: null,
+      dialTimer: null,
+      pingTimer: null,
+      silenceTimer: null,
+      lanProbeTimer: null,
+      sawPong: false,
     });
     this.setActivePeer(peer.deviceId);
+  }
+
+  /**
+   * While a LAN host is configured but the live path is relay, close the
+   * relay socket so the next dial tries LAN (one socket at a time).
+   */
+  probeLan(deviceId?: string): void {
+    const targets = deviceId
+      ? [this.conns.get(deviceId)].filter(Boolean)
+      : [...this.conns.values()];
+    for (const conn of targets) {
+      if (!conn) continue;
+      if (conn.transport.mode !== "lan") continue;
+      if (!conn.transport.host.trim()) continue;
+      if (conn.path !== "relay") continue;
+      this.handlers.onLog(`${conn.peer.name}: probing LAN`);
+      if (conn.ws) {
+        try {
+          conn.ws.close();
+        } catch {
+          /* onclose schedules the LAN dial */
+        }
+      } else {
+        conn.path = "lan";
+        this.openConn(conn);
+      }
+    }
   }
 
   /** Pairing transport: a one-off socket used to exchange handshakes. */
@@ -429,8 +493,23 @@ export class MobileSession {
     const ws = new WebSocket(url);
     conn.ws = ws;
     conn.ready = false;
+    conn.sawPong = false;
+    if (conn.dialTimer) clearTimeout(conn.dialTimer);
+    conn.dialTimer = setTimeout(() => {
+      conn.dialTimer = null;
+      if (conn.ws !== ws) return;
+      if (ws.readyState !== WebSocket.CONNECTING) return;
+      this.handlers.onLog(`${conn.peer.name}: dial timeout (${conn.path})`);
+      try {
+        ws.close();
+      } catch {
+        /* onclose handles failover */
+      }
+    }, DIAL_TIMEOUT_MS);
 
     ws.onopen = () => {
+      if (conn.dialTimer) clearTimeout(conn.dialTimer);
+      conn.dialTimer = null;
       conn.reconnectAttempts = 0;
       if (conn.path === "relay") {
         try {
@@ -484,14 +563,23 @@ export class MobileSession {
     };
     ws.onclose = () => {
       const wasPath = conn.path;
+      if (conn.dialTimer) clearTimeout(conn.dialTimer);
+      conn.dialTimer = null;
+      if (conn.pingTimer) clearInterval(conn.pingTimer);
+      conn.pingTimer = null;
+      if (conn.silenceTimer) clearTimeout(conn.silenceTimer);
+      conn.silenceTimer = null;
+      if (conn.lanProbeTimer) clearTimeout(conn.lanProbeTimer);
+      conn.lanProbeTimer = null;
       conn.ws = null;
       conn.ready = false;
+      conn.sawPong = false;
       this.handlers.onStatus(`disconnected · ${conn.peer.name}`);
-      // LAN died: fail over to relay quickly. Relay died: try LAN again.
+      // LAN died: fail over to relay quickly. Keep reconnectAttempts so a
+      // both-down cycle still climbs to the 60s cap (reset only on open).
       if (conn.transport.mode === "lan") {
         if (wasPath === "lan") {
           conn.path = "relay";
-          conn.reconnectAttempts = 0;
           this.handlers.onLog(
             `${conn.peer.name}: LAN down — failing over to relay`,
           );
@@ -507,6 +595,8 @@ export class MobileSession {
   private markConnReady(conn: PeerConn): void {
     conn.ready = true;
     this.handlers.onStatus(`connected (${conn.path}) · ${conn.peer.name}`);
+    this.startKeepalive(conn);
+    this.scheduleLanProbe(conn);
     try {
       this.sendFrameTo(
         conn.peer.deviceId,
@@ -520,6 +610,60 @@ export class MobileSession {
       /* socket raced closed */
     }
     void this.handlers.onPeerOnline?.(conn.peer.deviceId);
+  }
+
+  private startKeepalive(conn: PeerConn): void {
+    if (conn.pingTimer) clearInterval(conn.pingTimer);
+    conn.pingTimer = setInterval(() => {
+      if (!conn.ready || !conn.ws || conn.ws.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      try {
+        this.sendFrameTo(
+          conn.peer.deviceId,
+          createMessageBody(
+            this.local.deviceId,
+            { type: "ping", ts: Date.now() },
+            conn.peer.deviceId,
+          ),
+        );
+      } catch {
+        /* socket raced closed */
+      }
+    }, PING_INTERVAL_MS);
+  }
+
+  /** Silence reaping starts only after the first pong (old desktops never reply). */
+  private armSilenceTimer(conn: PeerConn): void {
+    if (!conn.sawPong) return;
+    if (conn.silenceTimer) clearTimeout(conn.silenceTimer);
+    conn.silenceTimer = setTimeout(() => {
+      conn.silenceTimer = null;
+      this.handlers.onLog(`${conn.peer.name}: peer silence — closing`);
+      try {
+        conn.ws?.close();
+      } catch {
+        /* onclose reconnects */
+      }
+    }, PEER_SILENCE_MS);
+  }
+
+  private scheduleLanProbe(conn: PeerConn): void {
+    if (conn.lanProbeTimer) clearTimeout(conn.lanProbeTimer);
+    conn.lanProbeTimer = null;
+    if (conn.transport.mode !== "lan") return;
+    if (!conn.transport.host.trim()) return;
+    if (conn.path !== "relay") return;
+    conn.lanProbeTimer = setTimeout(() => {
+      conn.lanProbeTimer = null;
+      if (conn.path !== "relay" || !conn.ready) return;
+      this.handlers.onLog(`${conn.peer.name}: probing LAN`);
+      try {
+        conn.ws?.close();
+      } catch {
+        /* onclose dials LAN */
+      }
+    }, LAN_PROBE_MS);
   }
 
   /**
@@ -640,11 +784,11 @@ export class MobileSession {
     }
     // The envelope names the sender, so the right key is chosen by identity
     // rather than by whichever socket happened to deliver it.
-    const conn =
+    const inboundConn =
       (fromPeerId ? this.conns.get(fromPeerId) : undefined) ??
       this.conns.get(frame.from);
-    const peer = conn?.keys;
-    if (!conn || !peer) {
+    const peer = inboundConn?.keys;
+    if (!inboundConn || !peer) {
       this.handlers.onLog(`drop: unknown sender ${frame.from}`);
       return;
     }
@@ -659,12 +803,39 @@ export class MobileSession {
       );
       return;
     }
+    const liveConn = this.conns.get(fromPeerId ?? frame.from);
+    if (liveConn?.sawPong) this.armSilenceTimer(liveConn);
     await this.dispatch(result.body);
   }
 
   private async dispatch(body: MessageBody): Promise<void> {
     const { payload } = body;
     switch (payload.type) {
+      case "ping": {
+        // Reply so desktop can measure app-level RTT from its own ping ts.
+        this.sendFrameTo(
+          body.from,
+          createMessageBody(
+            this.local.deviceId,
+            { type: "pong", ts: payload.ts },
+            body.from,
+          ),
+        );
+        // Optional peer ping — note activity; desktop is the usual pong source.
+        const conn = this.conns.get(body.from);
+        if (conn?.sawPong) this.armSilenceTimer(conn);
+        break;
+      }
+      case "pong": {
+        const conn = this.conns.get(body.from);
+        if (conn) {
+          conn.sawPong = true;
+          this.armSilenceTimer(conn);
+        }
+        break;
+      }
+      case "pair_ack":
+        break;
       case "share_url": {
         const url = parseAllowedUrl(payload.url);
         if (!url) return;
@@ -748,13 +919,13 @@ export class MobileSession {
           const percent = Math.round(asm.progress * 100);
           if (payload.index % 8 === 0 || asm.isComplete()) {
             this.handlers.onLog(`file ${asm.name} ${percent}%`);
+            this.handlers.onTransferProgress?.({
+              transferId: payload.transferId,
+              name: asm.name,
+              percent,
+              direction: "in",
+            });
           }
-          this.handlers.onTransferProgress?.({
-            transferId: payload.transferId,
-            name: asm.name,
-            percent,
-            direction: "in",
-          });
         } catch (e) {
           this.handlers.onLog(`chunk error: ${String(e)}`);
           this.handlers.onTransferFailed?.({
@@ -989,7 +1160,7 @@ export class MobileSession {
       this.handlers.onLog("skip clipboard image echo");
       return;
     }
-    this.sendFile({
+    void this.sendFile({
       name: file.name,
       mimeType: file.mimeType,
       data,
@@ -998,7 +1169,7 @@ export class MobileSession {
     });
   }
 
-  sendFile(file: {
+  async sendFile(file: {
     name: string;
     mimeType: string;
     data?: Uint8Array;
@@ -1007,7 +1178,7 @@ export class MobileSession {
     purpose?: "file" | "clipboard";
     hash?: string;
     relativePath?: string;
-  }): void {
+  }): Promise<void> {
     if (!this.peer) throw new Error("not connected");
     const data =
       file.data ?? (file.dataBase64 ? fromBase64(file.dataBase64) : null);
@@ -1100,13 +1271,17 @@ export class MobileSession {
         const percent = Math.round((sent / totalChunks) * 100);
         if (sent % 8 === 0 || sent === totalChunks) {
           this.handlers.onLog(`file ${file.name} ${percent}%`);
+          this.handlers.onTransferProgress?.({
+            transferId,
+            name: file.name,
+            percent,
+            direction: "out",
+          });
         }
-        this.handlers.onTransferProgress?.({
-          transferId,
-          name: file.name,
-          percent,
-          direction: "out",
-        });
+        // Let Cancel and React run between bursts (same as desktop).
+        if (sent % 4 === 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
         step = iter.next();
       }
       this.sendFrame(
