@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.4] - 2026-12-06
+
+### Fixes
+
+- harden LAN/relay keepalive and quieter RTT status (restore relay sockets after
+  hibernation, phone connected/failover, RTT sampling for badge/`isync status`)
+
+### Other
+
+- bump `cookie` dependency
+- style: format code with prettier
+
 ## [0.1.3] - 2026-12-03
 
 ### Features
