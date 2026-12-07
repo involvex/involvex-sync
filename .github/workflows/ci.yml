@@ -22,7 +22,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Lint
-        run: bun lint
+        run: bun lint --no-script
 
       - name: Format
         run: bun fmt --check packages apps/desktop/src apps/mobile/App.tsx apps/mobile/src apps/mobile/modules workers/relay/src docs package.json bunfig.toml README.md

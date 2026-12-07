@@ -329,6 +329,12 @@ export default function App() {
   const [screenshotBusy, setScreenshotBusy] = useState(false);
   const [mirrorBusy, setMirrorBusy] = useState(false);
   const [mirrorRunning, setMirrorRunning] = useState(false);
+  const [phoneScreenStream, setPhoneScreenStream] = useState<{
+    listening: boolean;
+    port: number;
+    urls: string[];
+    accessToken?: string;
+  } | null>(null);
   const [adbDevices, setAdbDevices] = useState<AdbDevice[]>([]);
   const [adbDevicesBusy, setAdbDevicesBusy] = useState(false);
   const [adbDevicesError, setAdbDevicesError] = useState("");
@@ -724,6 +730,14 @@ export default function App() {
       },
       onAdbScreencapRequest: (requestId) =>
         onAdbScreencapRequestRef.current(requestId),
+      onScreenStream: (info) => {
+        setPhoneScreenStream(info.listening ? info : null);
+        log(
+          info.listening
+            ? `phone screen stream ${info.urls[0] ?? `:${info.port}`}`
+            : "phone screen stream stopped",
+        );
+      },
       onPeerOnline: (deviceId) => {
         void catchUpSharedToPeerRef.current(deviceId);
         void flushOutboxToPeerRef.current(deviceId);
@@ -2835,6 +2849,30 @@ export default function App() {
     }
   }
 
+  async function onOpenPhoneScreenStream(): Promise<void> {
+    const info = phoneScreenStream;
+    if (!info?.listening) {
+      toast("Phone screen stream is not listening", "err");
+      return;
+    }
+    const base = info.urls[0]?.replace(/\?.*$/, "") ?? "";
+    if (!base) {
+      toast("No LAN URL from phone", "err");
+      return;
+    }
+    const normalized = base.endsWith("/") ? base : `${base}/`;
+    const openUrl = info.accessToken
+      ? `${normalized}?token=${encodeURIComponent(info.accessToken)}`
+      : normalized;
+    try {
+      await invoke("open_allowed_url", { url: openUrl });
+      log(`opened phone screen stream ${openUrl}`);
+    } catch (e) {
+      log(`open screen stream: ${String(e)}`);
+      toast(String(e), "err");
+    }
+  }
+
   async function onOpenEscrcpy(): Promise<void> {
     if (mirrorBusy) return;
     setMirrorBusy(true);
@@ -3862,12 +3900,33 @@ export default function App() {
                 >
                   Open in Escrcpy
                 </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={!phoneScreenStream?.listening}
+                  onClick={() => void onOpenPhoneScreenStream()}
+                  title="Open the phone’s LAN HTTP watch page in the browser"
+                >
+                  Open screen stream
+                </button>
               </div>
               {mirrorRunning ? (
                 <p className="status-ok small">Mirror running (local scrcpy)</p>
               ) : (
                 <p className="muted small">
                   Mirror needs USB/Wi‑Fi ADB — independent of Sync Live/relay.
+                </p>
+              )}
+              {phoneScreenStream?.listening ? (
+                <p className="status-ok small">
+                  Phone LAN stream ready —{" "}
+                  {phoneScreenStream.urls[0] ??
+                    `port ${phoneScreenStream.port}`}
+                </p>
+              ) : (
+                <p className="muted small">
+                  Phone HTTP screen stream: start it on the phone Home card
+                  (same Wi‑Fi). Frames never use the relay.
                 </p>
               )}
               <p className="muted small">Input presets</p>

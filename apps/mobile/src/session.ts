@@ -46,6 +46,7 @@ import {
   parseRelayError,
   randomBytes,
   adbScreencapRequestBody,
+  screenStreamBody,
   remoteCommandBody,
   remoteCommandResultBody,
   secretDeleteBody,
@@ -1062,6 +1063,19 @@ export class MobileSession {
       case "clipboard_history_delete":
         await this.handlers.onClipboardHistoryDelete?.(payload, body.from);
         break;
+      case "screen_stream":
+        // Phone is the publisher; inbound status from another phone is ignored.
+        this.handlers.onLog(
+          `recv screen_stream listening=${payload.listening}`,
+        );
+        break;
+      case "adb_screencap_request":
+        // Desktop-only request; phone ignores.
+        break;
+      case "notification_mirror":
+      case "keyboard_status":
+        this.handlers.onLog(`recv ${payload.type}`);
+        break;
       default:
         this.handlers.onLog(`recv unknown payload`);
     }
@@ -1360,6 +1374,22 @@ export class MobileSession {
       this.peer?.deviceId,
     );
     if (!body) throw new Error("invalid screencap request");
+    this.sendFrame(body);
+  }
+
+  /** Announce LAN HTTP screen-stream URLs (no frames) to the active peer. */
+  sendScreenStream(info: {
+    listening: boolean;
+    port: number;
+    urls: string[];
+    accessToken?: string;
+  }): void {
+    const body = screenStreamBody(
+      this.local.deviceId,
+      info,
+      this.peer?.deviceId,
+    );
+    if (!body) throw new Error("invalid screen stream status");
     this.sendFrame(body);
   }
 

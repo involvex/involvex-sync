@@ -21,8 +21,9 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `file_chunk`, `file_done`, `file_abort`, `notification_mirror`,
 `keyboard_text`, `keyboard_key`, `keyboard_status`, `find_phone`,
 `remote_command`, `remote_command_result`, `adb_screencap_request`,
-`note_upsert`, `note_delete`, `secret_upsert`, `secret_delete`,
-`vault_key_share`, `clipboard_history_upsert`, `clipboard_history_delete`.
+`screen_stream`, `note_upsert`, `note_delete`, `secret_upsert`,
+`secret_delete`, `vault_key_share`, `clipboard_history_upsert`,
+`clipboard_history_delete`.
 
 Chunked files: soft cap 100 MiB, ~64 KiB decoded chunks, `sha256` on
 `file_done`. Legacy `file_transfer` remains for ≤2 MiB.
@@ -64,6 +65,14 @@ honours it only when Settings → “Allow phone to request ADB screenshot” is
 and a usable ADB device is present; the reply is a clipboard-purpose image
 transfer (≤2 MiB), not a video stream. Independent of Sync Live vs relay —
 ADB is a parallel local trust boundary.
+
+`screen_stream`: phone → PC announces a **LAN HTTP** MJPEG watch page
+(`listening`, `port`, `urls`, optional `accessToken`). Status only — **no
+frames** on the encrypted WebSocket/relay. Capture requires on-device
+MediaProjection consent; viewers open `http://<phone-ip>:17393/` (PIN /
+token). Plain HTTP on the LAN, same trust note as cleartext `ws://` pairing.
+Desktop **Open screen stream** uses the token URL while both devices share a
+routable LAN; away-from-home the URL simply does not connect.
 
 Notes / secrets (synced across every connected host):
 

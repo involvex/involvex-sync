@@ -403,6 +403,36 @@ export function adbScreencapRequestBody(
   );
 }
 
+export function screenStreamBody(
+  from: string,
+  info: {
+    listening: boolean;
+    port: number;
+    urls: string[];
+    accessToken?: string;
+  },
+  to?: string,
+): MessageBody | null {
+  const port = Number(info.port);
+  if (!Number.isFinite(port) || port < 1 || port > 65535) return null;
+  const urls = (info.urls ?? [])
+    .map((u) => String(u).trim())
+    .filter((u) => /^https?:\/\//i.test(u))
+    .slice(0, 16);
+  const token = info.accessToken?.trim();
+  return createMessageBody(
+    from,
+    {
+      type: "screen_stream",
+      listening: Boolean(info.listening),
+      port: Math.floor(port),
+      urls,
+      ...(info.listening && token ? { accessToken: token.slice(0, 128) } : {}),
+    },
+    to,
+  );
+}
+
 export function noteUpsertBody(
   from: string,
   note: { id: string; title: string; body: string; updatedAt: number },

@@ -170,6 +170,12 @@ InVx Termux package: `com.involvex.termux_app`.
   if `scrcpy` is missing, `escrcpy mirror <serial>` is the fallback. Mirror
   is **not** sent over the E2E WebSocket/relay — USB/Wi‑Fi ADB only. CLI:
   `isync mirror start|stop`, `isync escrcpy open`, `isync screenshot`.
+- **LAN HTTP screen stream:** phone Home card starts MediaProjection capture
+  and a small HTTP server on port **17393** (MJPEG + watch page, optional
+  PIN). Frames stay on the LAN; only a `screen_stream` status payload
+  (URLs / token) may cross the paired channel. Desktop Commands → **Open
+  screen stream**. Not WebRTC / RTSP; not a substitute for scrcpy input.
+  Requires a native rebuild (`invx-screenstream` module).
 - **Remote ADB screencap request:** phone may send `adb_screencap_request`;
   desktop runs local screencap and replies with a clipboard image when
   `allowRemoteAdbScreencap` is on.
@@ -239,7 +245,8 @@ supported topology. Each pairing is an independent, symmetric relationship.
   sealed 64 KiB `file_chunk`). The offline mailbox only stores small frames
   (≤8 KiB) so a photo cannot evict clipboard/link/note messages. Prefer LAN
   for large transfers; both sides must be online for chunked files over the
-  relay. Screen mirroring never uses the relay — use local scrcpy/Escrcpy.
+  relay. Screen mirroring never uses the relay — use local scrcpy/Escrcpy or
+  the phone’s LAN HTTP screen stream (JPEGs stay on the LAN).
   PC↔PC has no LAN dial from the desktop listener; both sides join the same
   relay rooms.
 - **Firewall:** the inbound rule is `profile=any` (was private-only) because a

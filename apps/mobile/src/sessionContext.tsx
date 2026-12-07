@@ -283,6 +283,13 @@ export type SessionContextValue = {
   scanFolderSyncNow: () => Promise<void>;
   runPwshOnPc: () => void;
   requestPcScreenshot: () => void;
+  /** Announce LAN HTTP screen-stream URLs to the active PC (no frames). */
+  announceScreenStream: (info: {
+    listening: boolean;
+    port: number;
+    urls: string[];
+    accessToken?: string;
+  }) => void;
   onPair: () => Promise<void>;
   openScanner: () => Promise<void>;
   onScanPayload: (data: string) => Promise<void>;
@@ -1682,6 +1689,33 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  function announceScreenStream(info: {
+    listening: boolean;
+    port: number;
+    urls: string[];
+    accessToken?: string;
+  }): void {
+    const s = sessionRef.current;
+    if (!s?.isOpen) {
+      log(
+        info.listening
+          ? "screen stream up (PC offline — open URL from phone)"
+          : "screen stream stopped",
+      );
+      return;
+    }
+    try {
+      s.sendScreenStream(info);
+      log(
+        info.listening
+          ? `screen stream → PC (${info.urls[0] ?? `:${info.port}`})`
+          : "screen stream stopped → PC",
+      );
+    } catch (e) {
+      log(`screen stream announce: ${String(e)}`);
+    }
+  }
+
   async function applyDesktopPairing(raw: string): Promise<boolean> {
     const parsed = parsePairingQr(raw.trim());
     if (!parsed) {
@@ -2585,6 +2619,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     scanFolderSyncNow,
     runPwshOnPc,
     requestPcScreenshot,
+    announceScreenStream,
     onPair,
     openScanner,
     onScanPayload,

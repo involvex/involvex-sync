@@ -14,7 +14,7 @@
     "android": {
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
-        "backgroundColor": "#0b1220",
+        "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -24,6 +24,7 @@
         "RECEIVE_BOOT_COMPLETED",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_DATA_SYNC",
+        "FOREGROUND_SERVICE_MEDIA_PROJECTION",
         "POST_NOTIFICATIONS",
         "INTERNET",
         "ACCESS_NETWORK_STATE",
@@ -83,11 +84,12 @@
         "expo-notifications",
         {
           "icon": "./assets/icon.png",
-          "color": "#3d7eff"
+          "color": "#00ff66"
         }
       ],
       "./modules/invx-share/app.plugin.js",
       "./modules/invx-keepalive/app.plugin.js",
+      "./modules/invx-screenstream/app.plugin.js",
       "./modules/invx-termux/app.plugin.js",
       "./modules/invx-mdns/app.plugin.js",
       "./modules/invx-notify/app.plugin.js",
@@ -108,7 +110,7 @@
         {
           "image": "./assets/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#0b1220",
+          "backgroundColor": "#000000",
           "imageWidth": 200
         }
       ],
