@@ -116,15 +116,16 @@ export class PairRoom implements DurableObject {
     this.state = state;
     // Hibernation drops in-memory maps. Rebuild from attachments before any
     // webSocketMessage / alarm can run against an empty room.
-    this.state.blockConcurrencyWhile(async () => {
+    void this.state.blockConcurrencyWhile(() => {
       this.restoreFromHibernation();
+      return Promise.resolve();
     });
   }
 
   private restoreFromHibernation(): void {
     let needHelloAlarm = false;
     for (const ws of this.state.getWebSockets()) {
-      let attachment: unknown = null;
+      let attachment: unknown;
       try {
         attachment = ws.deserializeAttachment();
       } catch {
@@ -162,7 +163,7 @@ export class PairRoom implements DurableObject {
     if (cached) return cached;
     // After hibernation the in-memory map may be empty while the attachment
     // still says this socket is waiting for hello.
-    let attachment: unknown = null;
+    let attachment: unknown;
     try {
       attachment = ws.deserializeAttachment();
     } catch {
