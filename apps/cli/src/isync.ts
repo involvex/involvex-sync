@@ -405,9 +405,7 @@ async function main(): Promise<void> {
     }
     for (const p of peers) {
       const rtt = p.rttMs != null ? `\trtt ${p.rttMs}ms` : "";
-      console.log(
-        `${p.connected ? "●" : "○"} ${p.name}\t${p.deviceId}${rtt}`,
-      );
+      console.log(`${p.connected ? "●" : "○"} ${p.name}\t${p.deviceId}${rtt}`);
     }
     return;
   }

@@ -1104,8 +1104,8 @@ export default function App() {
   liveRef.current = live;
   const activeOnLan = Boolean(
     activePeerId &&
-      (session?.connIdFor(activePeerId) !== undefined ||
-        (live && peer?.deviceId === activePeerId)),
+    (session?.connIdFor(activePeerId) !== undefined ||
+      (live && peer?.deviceId === activePeerId)),
   );
   const activeOnRelay = Boolean(
     activePeerId && relays.get(activePeerId)?.isReady,
