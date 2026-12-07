@@ -1,411 +1,710 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
-<title>involvex Sync — Screen</title>
-<style>
-:root {
-  --bg: #0b1220;
-  --card: #121a2b;
-  --text: #e8eefc;
-  --muted: #8b9bb8;
-  --accent: #3d7eff;
-  --danger: #ef6b6b;
-  --bar: rgba(11, 18, 32, 0.88);
-  --hair: rgba(255,255,255,0.08);
-}
-* { box-sizing: border-box; }
-html, body {
-  margin: 0; height: 100%; background: var(--bg); color: var(--text);
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-}
-body { overflow: hidden; }
-#shell { position: relative; height: 100%; width: 100%; }
-#viewport {
-  position: absolute; inset: 0; display: flex; align-items: center;
-  justify-content: center; overflow: auto; background: #050910;
-}
-#viewport.fit #stream, #viewport.fit #stream-img {
-  max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain;
-}
-#viewport.original #stream, #viewport.original #stream-img {
-  max-width: none; max-height: none; width: auto; height: auto;
-}
-#viewport.width #stream, #viewport.width #stream-img {
-  width: 100%; height: auto; max-height: none;
-}
-#stream, #stream-img {
-  display: block; background: #000; user-select: none; -webkit-user-drag: none;
-}
-#stream-img { display: none; }
-#placeholder {
-  position: absolute; inset: 0; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 12px; padding: 24px;
-  text-align: center; background: radial-gradient(ellipse at 50% 30%, #152038, var(--bg));
-}
-#placeholder[hidden] { display: none !important; }
-#brand {
-  letter-spacing: 0.18em; text-transform: uppercase; color: var(--accent);
-  font-size: 12px; font-weight: 700;
-}
-#state-message { color: var(--muted); font-size: 15px; max-width: 28rem; line-height: 1.45; }
-#controls {
-  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
-  display: flex; gap: 6px; align-items: center; padding: 8px;
-  background: var(--bar); border: 1px solid var(--hair); border-radius: 14px;
-  backdrop-filter: blur(10px); opacity: 1; transition: opacity .25s;
-  z-index: 5;
-}
-#controls.hidden { opacity: 0; pointer-events: none; }
-#controls button {
-  appearance: none; border: 0; background: transparent; color: var(--text);
-  width: 40px; height: 40px; border-radius: 10px; cursor: pointer;
-  display: grid; place-items: center;
-}
-#controls button:hover, #controls button[aria-pressed="true"] {
-  background: rgba(61,126,255,0.22);
-}
-#controls button[aria-pressed="true"] { color: var(--accent); }
-#menu {
-  position: absolute; right: 16px; bottom: 78px; width: min(280px, calc(100vw - 32px));
-  background: var(--card); border: 1px solid var(--hair); border-radius: 14px;
-  padding: 14px; z-index: 6; box-shadow: 0 12px 40px rgba(0,0,0,.45);
-}
-#menu[hidden] { display: none !important; }
-#menu h2 { margin: 0 0 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
-.method { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
-.method button {
-  text-align: left; border: 1px solid var(--hair); background: #0e1626; color: var(--text);
-  border-radius: 10px; padding: 10px 12px; cursor: pointer;
-}
-.method button[aria-pressed="true"] { border-color: var(--accent); background: rgba(61,126,255,.12); }
-.method .title { font-weight: 700; font-size: 13px; }
-.method .desc { color: var(--muted); font-size: 12px; margin-top: 2px; }
-dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12px; }
-dt { color: var(--muted); } dd { margin: 0; color: var(--text); }
-#pin-screen {
-  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  background: var(--bg); z-index: 10; padding: 24px;
-}
-#pin-screen[hidden] { display: none !important; }
-#pin-card {
-  width: min(360px, 100%); background: var(--card); border: 1px solid var(--hair);
-  border-radius: 18px; padding: 22px; display: flex; flex-direction: column; gap: 12px;
-}
-#pin-card h1 { margin: 0; font-size: 20px; }
-#pin-card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.4; }
-#pin-input {
-  font-size: 28px; letter-spacing: 0.35em; text-align: center; padding: 12px;
-  border-radius: 12px; border: 1px solid var(--hair); background: #0a1220; color: var(--text);
-}
-#pin-error { color: var(--danger); font-size: 13px; min-height: 1.2em; }
-#pin-submit {
-  border: 0; border-radius: 12px; background: var(--accent); color: #fff;
-  font-weight: 700; padding: 12px; cursor: pointer;
-}
-#pin-submit:disabled { opacity: .5; cursor: not-allowed; }
-</style>
-</head>
-<body>
-<div id="shell">
-  <div id="viewport" class="fit" tabindex="0" aria-label="Stream image">
-    <img id="stream" alt="Screen stream" />
-    <img id="stream-img" alt="Screen stream frame" />
-    <section id="placeholder">
-      <div id="brand">involvex</div>
-      <p id="state-message">Waiting for an image…</p>
-    </section>
-  </div>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="dark" />
+    <title>involvex Sync — Screen</title>
+    <style>
+      :root {
+        --bg: #0b1220;
+        --card: #121a2b;
+        --text: #e8eefc;
+        --muted: #8b9bb8;
+        --accent: #3d7eff;
+        --danger: #ef6b6b;
+        --bar: rgba(11, 18, 32, 0.88);
+        --hair: rgba(255,255,255,0.08);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family:
+          "Segoe UI",
+          system-ui,
+          -apple-system,
+          sans-serif;
+      }
+      body {
+        overflow: hidden;
+      }
+      #shell {
+        position: relative;
+        height: 100%;
+        width: 100%;
+      }
+      #viewport {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: auto;
+        background: #050910;
+      }
+      #viewport.fit #stream,
+      #viewport.fit #stream-img {
+        max-width: 100%;
+        max-height: 100%;
+        width: auto;
+        height: auto;
+        object-fit: contain;
+      }
+      #viewport.original #stream,
+      #viewport.original #stream-img {
+        max-width: none;
+        max-height: none;
+        width: auto;
+        height: auto;
+      }
+      #viewport.width #stream,
+      #viewport.width #stream-img {
+        width: 100%;
+        height: auto;
+        max-height: none;
+      }
+      #stream,
+      #stream-img {
+        display: block;
+        background: #000;
+        user-select: none;
+        -webkit-user-drag: none;
+      }
+      #stream-img {
+        display: none;
+      }
+      #placeholder {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 24px;
+        text-align: center;
+        background: radial-gradient(ellipse at 50% 30%, #152038, var(--bg));
+      }
+      #placeholder[hidden] {
+        display: none !important;
+      }
+      #brand {
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 700;
+      }
+      #state-message {
+        color: var(--muted);
+        font-size: 15px;
+        max-width: 28rem;
+        line-height: 1.45;
+      }
+      #controls {
+        position: absolute;
+        left: 50%;
+        bottom: 18px;
+        transform: translateX(-50%);
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        padding: 8px;
+        background: var(--bar);
+        border: 1px solid var(--hair);
+        border-radius: 14px;
+        backdrop-filter: blur(10px);
+        opacity: 1;
+        transition: opacity 0.25s;
+        z-index: 5;
+      }
+      #controls.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #controls button {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: var(--text);
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+      }
+      #controls button:hover,
+      #controls button[aria-pressed="true"] {
+        background: rgba(61, 126, 255, 0.22);
+      }
+      #controls button[aria-pressed="true"] {
+        color: var(--accent);
+      }
+      #menu {
+        position: absolute;
+        right: 16px;
+        bottom: 78px;
+        width: min(280px, calc(100vw - 32px));
+        background: var(--card);
+        border: 1px solid var(--hair);
+        border-radius: 14px;
+        padding: 14px;
+        z-index: 6;
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+      }
+      #menu[hidden] {
+        display: none !important;
+      }
+      #menu h2 {
+        margin: 0 0 8px;
+        font-size: 12px;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      .method {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 12px;
+      }
+      .method button {
+        text-align: left;
+        border: 1px solid var(--hair);
+        background: #0e1626;
+        color: var(--text);
+        border-radius: 10px;
+        padding: 10px 12px;
+        cursor: pointer;
+      }
+      .method button[aria-pressed="true"] {
+        border-color: var(--accent);
+        background: rgba(61, 126, 255, 0.12);
+      }
+      .method .title {
+        font-weight: 700;
+        font-size: 13px;
+      }
+      .method .desc {
+        color: var(--muted);
+        font-size: 12px;
+        margin-top: 2px;
+      }
+      dl {
+        margin: 0;
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 4px 10px;
+        font-size: 12px;
+      }
+      dt {
+        color: var(--muted);
+      }
+      dd {
+        margin: 0;
+        color: var(--text);
+      }
+      #pin-screen {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--bg);
+        z-index: 10;
+        padding: 24px;
+      }
+      #pin-screen[hidden] {
+        display: none !important;
+      }
+      #pin-card {
+        width: min(360px, 100%);
+        background: var(--card);
+        border: 1px solid var(--hair);
+        border-radius: 18px;
+        padding: 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      #pin-card h1 {
+        margin: 0;
+        font-size: 20px;
+      }
+      #pin-card p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 14px;
+        line-height: 1.4;
+      }
+      #pin-input {
+        font-size: 28px;
+        letter-spacing: 0.35em;
+        text-align: center;
+        padding: 12px;
+        border-radius: 12px;
+        border: 1px solid var(--hair);
+        background: #0a1220;
+        color: var(--text);
+      }
+      #pin-error {
+        color: var(--danger);
+        font-size: 13px;
+        min-height: 1.2em;
+      }
+      #pin-submit {
+        border: 0;
+        border-radius: 12px;
+        background: var(--accent);
+        color: #fff;
+        font-weight: 700;
+        padding: 12px;
+        cursor: pointer;
+      }
+      #pin-submit:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="shell">
+      <div id="viewport" class="fit" tabindex="0" aria-label="Stream image">
+        <img id="stream" alt="Screen stream" />
+        <img id="stream-img" alt="Screen stream frame" />
+        <section id="placeholder">
+          <div id="brand">involvex</div>
+          <p id="state-message">Waiting for an image…</p>
+        </section>
+      </div>
 
-  <div id="controls" hidden>
-    <button type="button" id="view-fit" aria-pressed="true" title="Fit to window" aria-label="Fit to window">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M17 4h3c1.1 0 2 .9 2 2v2h-2V6h-3V4zM4 8V6h3V4H4c-1.1 0-2 .9-2 2v2h2zm16 8v2h-3v2h3c1.1 0 2-.9 2-2v-2h-2zM7 18H4v-2H2v2c0 1.1.9 2 2 2h3v-2zM18 8H6v8h12V8z"/></svg>
-    </button>
-    <button type="button" id="view-original" aria-pressed="false" title="Original size" aria-label="Original size">1:1</button>
-    <button type="button" id="view-width" aria-pressed="false" title="Fit to width" aria-label="Fit to width">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 5v14M21 5v14M5 12h14M8 9l-3 3 3 3M16 9l3 3-3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    </button>
-    <button type="button" id="fullscreen" title="Full screen" aria-label="Full screen">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
-    </button>
-    <button type="button" id="pip" title="Picture in picture" aria-label="Picture in picture" hidden>
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z"/></svg>
-    </button>
-    <button type="button" id="more" title="More" aria-label="More" aria-expanded="false" aria-controls="menu">⋯</button>
-  </div>
+      <div id="controls" hidden>
+        <button
+          type="button"
+          id="view-fit"
+          aria-pressed="true"
+          title="Fit to window"
+          aria-label="Fit to window"
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M17 4h3c1.1 0 2 .9 2 2v2h-2V6h-3V4zM4 8V6h3V4H4c-1.1 0-2 .9-2 2v2h2zm16 8v2h-3v2h3c1.1 0 2-.9 2-2v-2h-2zM7 18H4v-2H2v2c0 1.1.9 2 2 2h3v-2zM18 8H6v8h12V8z"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          id="view-original"
+          aria-pressed="false"
+          title="Original size"
+          aria-label="Original size"
+        >
+          1:1
+        </button>
+        <button
+          type="button"
+          id="view-width"
+          aria-pressed="false"
+          title="Fit to width"
+          aria-label="Fit to width"
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <path
+              d="M3 5v14M21 5v14M5 12h14M8 9l-3 3 3 3M16 9l3 3-3 3"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          id="fullscreen"
+          title="Full screen"
+          aria-label="Full screen"
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          id="pip"
+          title="Picture in picture"
+          aria-label="Picture in picture"
+          hidden
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          id="more"
+          title="More"
+          aria-label="More"
+          aria-expanded="false"
+          aria-controls="menu"
+        >
+          ⋯
+        </button>
+      </div>
 
-  <section id="menu" hidden>
-    <h2>Streaming method</h2>
-    <div class="method">
-      <button type="button" id="method-mjpeg" aria-pressed="true">
-        <div class="title">MJPEG</div>
-        <div class="desc">Recommended continuous stream</div>
-      </button>
-      <button type="button" id="method-jpeg" aria-pressed="false">
-        <div class="title">JPEG</div>
-        <div class="desc">Use if MJPEG won’t load</div>
-      </button>
+      <section id="menu" hidden>
+        <h2>Streaming method</h2>
+        <div class="method">
+          <button type="button" id="method-mjpeg" aria-pressed="true">
+            <div class="title">MJPEG</div>
+            <div class="desc">Recommended continuous stream</div>
+          </button>
+          <button type="button" id="method-jpeg" aria-pressed="false">
+            <div class="title">JPEG</div>
+            <div class="desc">Use if MJPEG won’t load</div>
+          </button>
+        </div>
+        <dl>
+          <dt>Status</dt>
+          <dd id="info-connection">Connecting…</dd>
+          <dt>Image</dt>
+          <dd id="info-image">—</dd>
+          <dt>Size</dt>
+          <dd id="info-size">—</dd>
+        </dl>
+      </section>
+
+      <section id="pin-screen" hidden>
+        <form id="pin-card">
+          <div id="brand">involvex</div>
+          <h1>Enter PIN</h1>
+          <p>Enter the six-digit PIN shown on the streaming phone.</p>
+          <input
+            id="pin-input"
+            name="pin"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            maxlength="6"
+            pattern="[0-9]*"
+            aria-label="PIN"
+          />
+          <div id="pin-error" role="status" aria-live="polite"></div>
+          <button type="submit" id="pin-submit">Connect</button>
+        </form>
+      </section>
     </div>
-    <dl>
-      <dt>Status</dt><dd id="info-connection">Connecting…</dd>
-      <dt>Image</dt><dd id="info-image">—</dd>
-      <dt>Size</dt><dd id="info-size">—</dd>
-    </dl>
-  </section>
+    <script>
+      (function () {
+        "use strict";
+        var viewport = document.getElementById("viewport");
+        var stream = document.getElementById("stream");
+        var streamImg = document.getElementById("stream-img");
+        var placeholder = document.getElementById("placeholder");
+        var stateMessage = document.getElementById("state-message");
+        var controls = document.getElementById("controls");
+        var menu = document.getElementById("menu");
+        var pinScreen = document.getElementById("pin-screen");
+        var pinForm = document.getElementById("pin-card");
+        var pinInput = document.getElementById("pin-input");
+        var pinError = document.getElementById("pin-error");
+        var pinSubmit = document.getElementById("pin-submit");
+        var infoConnection = document.getElementById("info-connection");
+        var infoImage = document.getElementById("info-image");
+        var infoSize = document.getElementById("info-size");
+        var method = "mjpeg";
+        var jpegTimer = null;
+        var hideTimer = null;
+        var hasImage = false;
+        var needsPin = false;
 
-  <section id="pin-screen" hidden>
-    <form id="pin-card">
-      <div id="brand">involvex</div>
-      <h1>Enter PIN</h1>
-      <p>Enter the six-digit PIN shown on the streaming phone.</p>
-      <input id="pin-input" name="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" aria-label="PIN" />
-      <div id="pin-error" role="status" aria-live="polite"></div>
-      <button type="submit" id="pin-submit">Connect</button>
-    </form>
-  </section>
-</div>
-<script>
-(function () {
-  "use strict";
-  var viewport = document.getElementById("viewport");
-  var stream = document.getElementById("stream");
-  var streamImg = document.getElementById("stream-img");
-  var placeholder = document.getElementById("placeholder");
-  var stateMessage = document.getElementById("state-message");
-  var controls = document.getElementById("controls");
-  var menu = document.getElementById("menu");
-  var pinScreen = document.getElementById("pin-screen");
-  var pinForm = document.getElementById("pin-card");
-  var pinInput = document.getElementById("pin-input");
-  var pinError = document.getElementById("pin-error");
-  var pinSubmit = document.getElementById("pin-submit");
-  var infoConnection = document.getElementById("info-connection");
-  var infoImage = document.getElementById("info-image");
-  var infoSize = document.getElementById("info-size");
-  var method = "mjpeg";
-  var jpegTimer = null;
-  var hideTimer = null;
-  var hasImage = false;
-  var needsPin = false;
-
-  function setMode(mode) {
-    viewport.classList.remove("fit", "original", "width");
-    viewport.classList.add(mode);
-    document.getElementById("view-fit").setAttribute("aria-pressed", mode === "fit" ? "true" : "false");
-    document.getElementById("view-original").setAttribute("aria-pressed", mode === "original" ? "true" : "false");
-    document.getElementById("view-width").setAttribute("aria-pressed", mode === "width" ? "true" : "false");
-  }
-
-  function showControls() {
-    controls.hidden = false;
-    controls.classList.remove("hidden");
-    clearTimeout(hideTimer);
-    hideTimer = setTimeout(function () {
-      if (!menu.hidden) return;
-      controls.classList.add("hidden");
-    }, 3500);
-  }
-
-  function setPlaceholder(text, show) {
-    stateMessage.textContent = text;
-    placeholder.hidden = !show;
-  }
-
-  function markImage(w, h) {
-    hasImage = true;
-    setPlaceholder("", false);
-    controls.hidden = false;
-    showControls();
-    infoImage.textContent = "Live";
-    infoSize.textContent = w && h ? (w + " × " + h) : "—";
-    infoConnection.textContent = "Connected";
-  }
-
-  function stopMedia() {
-    stream.removeAttribute("src");
-    streamImg.removeAttribute("src");
-    if (jpegTimer) {
-      clearInterval(jpegTimer);
-      jpegTimer = null;
-    }
-  }
-
-  function startMjpeg() {
-    stopMedia();
-    stream.style.display = "block";
-    streamImg.style.display = "none";
-    stream.onload = function () {
-      markImage(stream.naturalWidth, stream.naturalHeight);
-    };
-    stream.onerror = function () {
-      infoConnection.textContent = "MJPEG failed — try JPEG";
-      setPlaceholder("Image unavailable. Open More and switch to JPEG.", !hasImage);
-    };
-    stream.src = "/mjpeg?t=" + Date.now();
-    infoConnection.textContent = "Connecting…";
-  }
-
-  function startJpeg() {
-    stopMedia();
-    stream.style.display = "none";
-    streamImg.style.display = "block";
-    function tick() {
-      var url = "/jpeg?t=" + Date.now();
-      var img = new Image();
-      img.onload = function () {
-        streamImg.src = url;
-        markImage(img.naturalWidth, img.naturalHeight);
-      };
-      img.onerror = function () {
-        if (!hasImage) setPlaceholder("Waiting for an image…", true);
-        infoConnection.textContent = "Waiting…";
-      };
-      img.src = url;
-    }
-    tick();
-    jpegTimer = setInterval(tick, 200);
-    infoConnection.textContent = "Connecting…";
-  }
-
-  function startMedia() {
-    if (method === "jpeg") startJpeg();
-    else startMjpeg();
-  }
-
-  function checkAccess() {
-    return fetch("/status", { credentials: "same-origin", cache: "no-store" })
-      .then(function (res) {
-        if (res.status === 401) {
-          needsPin = true;
-          pinScreen.hidden = false;
-          setPlaceholder("PIN required", true);
-          return false;
+        function setMode(mode) {
+          viewport.classList.remove("fit", "original", "width");
+          viewport.classList.add(mode);
+          document
+            .getElementById("view-fit")
+            .setAttribute("aria-pressed", mode === "fit" ? "true" : "false");
+          document
+            .getElementById("view-original")
+            .setAttribute(
+              "aria-pressed",
+              mode === "original" ? "true" : "false",
+            );
+          document
+            .getElementById("view-width")
+            .setAttribute("aria-pressed", mode === "width" ? "true" : "false");
         }
-        needsPin = false;
-        pinScreen.hidden = true;
-        return res.json().then(function (st) {
-          if (!st.capturing) setPlaceholder("The device isn’t streaming right now.", !hasImage);
-          else if (!st.hasImage) setPlaceholder("Waiting for an image…", !hasImage);
-          return true;
+
+        function showControls() {
+          controls.hidden = false;
+          controls.classList.remove("hidden");
+          clearTimeout(hideTimer);
+          hideTimer = setTimeout(function () {
+            if (!menu.hidden) return;
+            controls.classList.add("hidden");
+          }, 3500);
+        }
+
+        function setPlaceholder(text, show) {
+          stateMessage.textContent = text;
+          placeholder.hidden = !show;
+        }
+
+        function markImage(w, h) {
+          hasImage = true;
+          setPlaceholder("", false);
+          controls.hidden = false;
+          showControls();
+          infoImage.textContent = "Live";
+          infoSize.textContent = w && h ? w + " × " + h : "—";
+          infoConnection.textContent = "Connected";
+        }
+
+        function stopMedia() {
+          stream.removeAttribute("src");
+          streamImg.removeAttribute("src");
+          if (jpegTimer) {
+            clearInterval(jpegTimer);
+            jpegTimer = null;
+          }
+        }
+
+        function startMjpeg() {
+          stopMedia();
+          stream.style.display = "block";
+          streamImg.style.display = "none";
+          stream.onload = function () {
+            markImage(stream.naturalWidth, stream.naturalHeight);
+          };
+          stream.onerror = function () {
+            infoConnection.textContent = "MJPEG failed — try JPEG";
+            setPlaceholder(
+              "Image unavailable. Open More and switch to JPEG.",
+              !hasImage,
+            );
+          };
+          stream.src = "/mjpeg?t=" + Date.now();
+          infoConnection.textContent = "Connecting…";
+        }
+
+        function startJpeg() {
+          stopMedia();
+          stream.style.display = "none";
+          streamImg.style.display = "block";
+          function tick() {
+            var url = "/jpeg?t=" + Date.now();
+            var img = new Image();
+            img.onload = function () {
+              streamImg.src = url;
+              markImage(img.naturalWidth, img.naturalHeight);
+            };
+            img.onerror = function () {
+              if (!hasImage) setPlaceholder("Waiting for an image…", true);
+              infoConnection.textContent = "Waiting…";
+            };
+            img.src = url;
+          }
+          tick();
+          jpegTimer = setInterval(tick, 200);
+          infoConnection.textContent = "Connecting…";
+        }
+
+        function startMedia() {
+          if (method === "jpeg") startJpeg();
+          else startMjpeg();
+        }
+
+        function checkAccess() {
+          return fetch("/status", {
+            credentials: "same-origin",
+            cache: "no-store",
+          })
+            .then(function (res) {
+              if (res.status === 401) {
+                needsPin = true;
+                pinScreen.hidden = false;
+                setPlaceholder("PIN required", true);
+                return false;
+              }
+              needsPin = false;
+              pinScreen.hidden = true;
+              return res.json().then(function (st) {
+                if (!st.capturing)
+                  setPlaceholder(
+                    "The device isn’t streaming right now.",
+                    !hasImage,
+                  );
+                else if (!st.hasImage)
+                  setPlaceholder("Waiting for an image…", !hasImage);
+                return true;
+              });
+            })
+            .catch(function () {
+              setPlaceholder(
+                "Couldn’t reach the stream. Retry from the phone.",
+                true,
+              );
+              infoConnection.textContent = "Disconnected";
+              return false;
+            });
+        }
+
+        document.getElementById("view-fit").onclick = function () {
+          setMode("fit");
+          showControls();
+        };
+        document.getElementById("view-original").onclick = function () {
+          setMode("original");
+          showControls();
+        };
+        document.getElementById("view-width").onclick = function () {
+          setMode("width");
+          showControls();
+        };
+        document.getElementById("fullscreen").onclick = function () {
+          var el = document.documentElement;
+          if (!document.fullscreenElement)
+            el.requestFullscreen && el.requestFullscreen();
+          else document.exitFullscreen && document.exitFullscreen();
+          showControls();
+        };
+        document.getElementById("more").onclick = function () {
+          menu.hidden = !menu.hidden;
+          document
+            .getElementById("more")
+            .setAttribute("aria-expanded", menu.hidden ? "false" : "true");
+          showControls();
+        };
+        document.getElementById("method-mjpeg").onclick = function () {
+          method = "mjpeg";
+          document
+            .getElementById("method-mjpeg")
+            .setAttribute("aria-pressed", "true");
+          document
+            .getElementById("method-jpeg")
+            .setAttribute("aria-pressed", "false");
+          if (!needsPin) startMedia();
+        };
+        document.getElementById("method-jpeg").onclick = function () {
+          method = "jpeg";
+          document
+            .getElementById("method-mjpeg")
+            .setAttribute("aria-pressed", "false");
+          document
+            .getElementById("method-jpeg")
+            .setAttribute("aria-pressed", "true");
+          if (!needsPin) startMedia();
+        };
+
+        var pipBtn = document.getElementById("pip");
+        if (document.pictureInPictureEnabled) {
+          pipBtn.hidden = false;
+          pipBtn.onclick = function () {
+            // PiP needs a video element; create a transient canvas-backed video from the image.
+            try {
+              var canvas = document.createElement("canvas");
+              var src = stream.style.display !== "none" ? stream : streamImg;
+              canvas.width = src.naturalWidth || 640;
+              canvas.height = src.naturalHeight || 360;
+              var ctx = canvas.getContext("2d");
+              var video = document.createElement("video");
+              video.muted = true;
+              video.playsInline = true;
+              video.srcObject = canvas.captureStream(5);
+              function paint() {
+                try {
+                  ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+                } catch (e) {}
+                if (document.pictureInPictureElement)
+                  requestAnimationFrame(paint);
+              }
+              video
+                .play()
+                .then(function () {
+                  return video.requestPictureInPicture();
+                })
+                .then(function () {
+                  paint();
+                })
+                .catch(function () {
+                  infoConnection.textContent = "Picture in picture unavailable";
+                });
+            } catch (e) {
+              infoConnection.textContent = "Picture in picture unavailable";
+            }
+            showControls();
+          };
+        }
+
+        pinForm.addEventListener("submit", function (ev) {
+          ev.preventDefault();
+          var pin = (pinInput.value || "").replace(/\D/g, "").slice(0, 6);
+          if (pin.length !== 6) {
+            pinError.textContent = "Enter six digits (0–9).";
+            return;
+          }
+          pinSubmit.disabled = true;
+          pinError.textContent = "Checking PIN…";
+          fetch("/pin", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pin: pin }),
+          })
+            .then(function (res) {
+              pinSubmit.disabled = false;
+              if (res.status === 204 || res.ok) {
+                pinError.textContent = "";
+                pinScreen.hidden = true;
+                needsPin = false;
+                startMedia();
+                return;
+              }
+              return res
+                .json()
+                .then(function (body) {
+                  if (res.status === 429 || (body && body.blockedMs > 0)) {
+                    var sec = Math.ceil((body.blockedMs || 30000) / 1000);
+                    pinError.textContent =
+                      "Too many attempts. Try again in " + sec + "s.";
+                  } else {
+                    pinError.textContent = "Incorrect PIN. Try again.";
+                    pinInput.select();
+                  }
+                })
+                .catch(function () {
+                  pinError.textContent = "Incorrect PIN. Try again.";
+                });
+            })
+            .catch(function () {
+              pinSubmit.disabled = false;
+              pinError.textContent =
+                "Couldn’t check PIN. Retry the connection.";
+            });
         });
-      })
-      .catch(function () {
-        setPlaceholder("Couldn’t reach the stream. Retry from the phone.", true);
-        infoConnection.textContent = "Disconnected";
-        return false;
-      });
-  }
 
-  document.getElementById("view-fit").onclick = function () { setMode("fit"); showControls(); };
-  document.getElementById("view-original").onclick = function () { setMode("original"); showControls(); };
-  document.getElementById("view-width").onclick = function () { setMode("width"); showControls(); };
-  document.getElementById("fullscreen").onclick = function () {
-    var el = document.documentElement;
-    if (!document.fullscreenElement) el.requestFullscreen && el.requestFullscreen();
-    else document.exitFullscreen && document.exitFullscreen();
-    showControls();
-  };
-  document.getElementById("more").onclick = function () {
-    menu.hidden = !menu.hidden;
-    document.getElementById("more").setAttribute("aria-expanded", menu.hidden ? "false" : "true");
-    showControls();
-  };
-  document.getElementById("method-mjpeg").onclick = function () {
-    method = "mjpeg";
-    document.getElementById("method-mjpeg").setAttribute("aria-pressed", "true");
-    document.getElementById("method-jpeg").setAttribute("aria-pressed", "false");
-    if (!needsPin) startMedia();
-  };
-  document.getElementById("method-jpeg").onclick = function () {
-    method = "jpeg";
-    document.getElementById("method-mjpeg").setAttribute("aria-pressed", "false");
-    document.getElementById("method-jpeg").setAttribute("aria-pressed", "true");
-    if (!needsPin) startMedia();
-  };
+        ["mousemove", "pointerdown", "touchstart", "keydown"].forEach(
+          function (evt) {
+            document.addEventListener(evt, showControls, { passive: true });
+          },
+        );
 
-  var pipBtn = document.getElementById("pip");
-  if (document.pictureInPictureEnabled) {
-    pipBtn.hidden = false;
-    pipBtn.onclick = function () {
-      // PiP needs a video element; create a transient canvas-backed video from the image.
-      try {
-        var canvas = document.createElement("canvas");
-        var src = stream.style.display !== "none" ? stream : streamImg;
-        canvas.width = src.naturalWidth || 640;
-        canvas.height = src.naturalHeight || 360;
-        var ctx = canvas.getContext("2d");
-        var video = document.createElement("video");
-        video.muted = true;
-        video.playsInline = true;
-        video.srcObject = canvas.captureStream(5);
-        function paint() {
-          try { ctx.drawImage(src, 0, 0, canvas.width, canvas.height); } catch (e) {}
-          if (document.pictureInPictureElement) requestAnimationFrame(paint);
-        }
-        video.play().then(function () {
-          return video.requestPictureInPicture();
-        }).then(function () {
-          paint();
-        }).catch(function () {
-          infoConnection.textContent = "Picture in picture unavailable";
+        checkAccess().then(function (ok) {
+          if (ok) startMedia();
         });
-      } catch (e) {
-        infoConnection.textContent = "Picture in picture unavailable";
-      }
-      showControls();
-    };
-  }
-
-  pinForm.addEventListener("submit", function (ev) {
-    ev.preventDefault();
-    var pin = (pinInput.value || "").replace(/\D/g, "").slice(0, 6);
-    if (pin.length !== 6) {
-      pinError.textContent = "Enter six digits (0–9).";
-      return;
-    }
-    pinSubmit.disabled = true;
-    pinError.textContent = "Checking PIN…";
-    fetch("/pin", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pin: pin }),
-    }).then(function (res) {
-      pinSubmit.disabled = false;
-      if (res.status === 204 || res.ok) {
-        pinError.textContent = "";
-        pinScreen.hidden = true;
-        needsPin = false;
-        startMedia();
-        return;
-      }
-      return res.json().then(function (body) {
-        if (res.status === 429 || (body && body.blockedMs > 0)) {
-          var sec = Math.ceil((body.blockedMs || 30000) / 1000);
-          pinError.textContent = "Too many attempts. Try again in " + sec + "s.";
-        } else {
-          pinError.textContent = "Incorrect PIN. Try again.";
-          pinInput.select();
-        }
-      }).catch(function () {
-        pinError.textContent = "Incorrect PIN. Try again.";
-      });
-    }).catch(function () {
-      pinSubmit.disabled = false;
-      pinError.textContent = "Couldn’t check PIN. Retry the connection.";
-    });
-  });
-
-  ["mousemove", "pointerdown", "touchstart", "keydown"].forEach(function (evt) {
-    document.addEventListener(evt, showControls, { passive: true });
-  });
-
-  checkAccess().then(function (ok) {
-    if (ok) startMedia();
-  });
-})();
-</script>
-</body>
+      })();
+    </script>
+  </body>
 </html>
