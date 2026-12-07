@@ -88,6 +88,7 @@ body {
 }
 
 .app-shell {
+  position: relative;
   display: grid;
   grid-template-columns: 200px 1fr;
   min-height: 100vh;
@@ -434,6 +435,34 @@ button:disabled {
   border: 1px solid var(--border-strong);
   box-shadow: 0 12px 40px var(--toast-shadow);
   font-size: 0.9rem;
+}
+
+.app-shell.drop-active {
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+}
+
+.drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-content: center;
+  gap: 0.35rem;
+  background: rgba(7, 13, 24, 0.72);
+  color: var(--text);
+  pointer-events: none;
+  text-align: center;
+}
+
+html[data-theme="light"] .drop-overlay {
+  background: rgba(244, 246, 250, 0.82);
+}
+
+.drop-overlay p {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
 }
 
 .toast.ok {

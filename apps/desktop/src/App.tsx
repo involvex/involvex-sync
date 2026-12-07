@@ -13,6 +13,7 @@ import {
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { enable as enableAutostart } from "@tauri-apps/plugin-autostart";
 import {
   readImage,
@@ -44,6 +45,11 @@ import {
   compressClipboardImageBytes,
   encodeRgbaClipboardImage,
 } from "./services/clipboardImage";
+import {
+  dropResultMessage,
+  sendFilesystemDrop,
+  sendTextDrop,
+} from "./services/dropSend";
 import {
   appendClipboardHistory,
   applyPeerHistoryDelete,
@@ -375,6 +381,7 @@ export default function App() {
   const driveSyncBusyRef = useRef(false);
   const adbLoadedRef = useRef(false);
   const sendClipboardRef = useRef<() => Promise<void>>(async () => {});
+  const [dropActive, setDropActive] = useState(false);
   const [appVersion, setAppVersion] = useState("");
   const [updateStatus, setUpdateStatus] = useState("Idle");
   const [updateBusy, setUpdateBusy] = useState(false);
@@ -439,6 +446,85 @@ export default function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4200);
   }, []);
+
+  const handleFilesystemDrop = useCallback(
+    async (paths: string[]) => {
+      for (const path of paths) {
+        try {
+          let urlFileContent: string | undefined;
+          if (/\.url$/i.test(path)) {
+            try {
+              const dataBase64 = await invoke<string>("read_file_base64", {
+                path,
+              });
+              urlFileContent = new TextDecoder().decode(fromBase64(dataBase64));
+            } catch (readErr) {
+              log(`drop .url read failed: ${String(readErr)}`);
+              urlFileContent = "";
+            }
+          }
+          const result = await sendFilesystemDrop(path, urlFileContent);
+          const msg = dropResultMessage(result);
+          toast(msg.text, msg.toastKind);
+          if (result.ok) {
+            if (result.route.kind === "share") {
+              log(`drop → ${result.route.url}`);
+            } else if (result.route.kind === "file") {
+              log(`drop → ${result.route.path}`);
+            }
+          } else if (result.route.kind === "reject") {
+            log(`drop rejected: ${result.route.reason}`);
+          } else {
+            log(`drop failed: ${result.detail}`);
+          }
+        } catch (err) {
+          toast("Send failed", "err");
+          log(`drop failed: ${String(err)}`);
+        }
+      }
+    },
+    [log, toast],
+  );
+
+  const handleTextDrop = useCallback(
+    async (text: string) => {
+      const result = await sendTextDrop(text);
+      const msg = dropResultMessage(result);
+      toast(msg.text, msg.toastKind);
+      if (result.ok && result.route.kind === "share") {
+        log(`drop → ${result.route.url}`);
+      } else if (result.route.kind === "reject") {
+        log(`drop rejected: ${result.route.reason}`);
+      } else if (!result.ok) {
+        log(`drop failed: ${result.detail}`);
+      }
+    },
+    [log, toast],
+  );
+
+  useEffect(() => {
+    let unlistenDrag: (() => void) | undefined;
+    void getCurrentWindow()
+      .onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === "over") {
+          setDropActive(true);
+        } else if (payload.type === "leave") {
+          setDropActive(false);
+        } else if (payload.type === "drop") {
+          setDropActive(false);
+          if (payload.paths.length > 0) {
+            void handleFilesystemDrop(payload.paths);
+          }
+        }
+      })
+      .then((fn) => {
+        unlistenDrag = fn;
+      });
+    return () => {
+      unlistenDrag?.();
+    };
+  }, [handleFilesystemDrop]);
 
   const runUpdateCheck = useCallback(async () => {
     setUpdateBusy(true);
@@ -2867,7 +2953,46 @@ export default function App() {
     "Downloads/involvex-Sync";
 
   return (
-    <div className="app-shell">
+    <div
+      className={dropActive ? "app-shell drop-active" : "app-shell"}
+      onDragEnter={(e) => {
+        if (e.dataTransfer?.types.includes("Files")) return;
+        if (
+          e.dataTransfer?.types.includes("text/uri-list") ||
+          e.dataTransfer?.types.includes("text/plain")
+        ) {
+          setDropActive(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDropActive(false);
+        }
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDropActive(false);
+        if (e.dataTransfer?.files?.length) {
+          return;
+        }
+        const text =
+          e.dataTransfer?.getData("text/uri-list") ||
+          e.dataTransfer?.getData("text/plain") ||
+          "";
+        if (text.trim()) {
+          void handleTextDrop(text);
+        }
+      }}
+    >
+      {dropActive ? (
+        <div className="drop-overlay" aria-hidden>
+          <p>An Handy senden</p>
+          <span className="muted small">Datei oder Link loslassen</span>
+        </div>
+      ) : null}
       <aside className="nav">
         <p className="nav-brand">involvex</p>
         <p className="nav-title">Sync</p>
