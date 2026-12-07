@@ -34,6 +34,29 @@ Needs Rust + WebView2. The app listens on TCP **17391**, shows a pairing QR,
 and opens http(s) URLs from the phone. Close/minimize hides to the **tray** —
 left-click the tray icon (or `isync show`) if the window is missing.
 
+**Send to phone (Windows):**
+
+- **Explorer context menu** — per-user registry under
+  `HKCU\Software\Classes\*\shell\InvolvexSyncSendToPhone` calls the loopback
+  control API (`POST /v1/file` for files, `POST /v1/share` for `.url` shortcuts).
+  Install (no admin, idempotent):
+
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows-send-to-phone.ps1
+  ```
+
+  Uninstall:
+
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall-windows-send-to-phone.ps1
+  ```
+
+  Requires the desktop app to be running (control listener on `127.0.0.1:17392`).
+
+- **Drag-and-drop** — drop a file onto the desktop window (sends via `/v1/file`);
+  drop a link or allowed URL text (sends via `/v1/share`). Internet Shortcut
+  (`.url`) files are opened and sent as links when the URL passes the allowlist.
+
 ### CLI (`isync`)
 
 With the desktop app running:
