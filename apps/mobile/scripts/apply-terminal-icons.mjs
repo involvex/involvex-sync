@@ -33,8 +33,7 @@ async function writeForeground(input, dest, size = 1024) {
     const g = data[i + 1];
     const b = data[i + 2];
     const lum = (r + g + b) / 3;
-    const nearWhite =
-      lum > 180 && Math.abs(r - g) < 50 && Math.abs(g - b) < 50;
+    const nearWhite = lum > 180 && Math.abs(r - g) < 50 && Math.abs(g - b) < 50;
     const greenStroke = g > 120 && g > r * 1.15 && g > b * 1.15;
     if (nearWhite && !greenStroke) {
       data[i] = 0;
