@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.5] - 2026-12-07
+
+### Other
+
+- prepare v0.1.4
+- style: format code with prettier
+- harden LAN/relay keepalive and quieter RTT status
+- bump cookie
+
 ## [0.1.4] - 2026-12-06
 
 ### Fixes
