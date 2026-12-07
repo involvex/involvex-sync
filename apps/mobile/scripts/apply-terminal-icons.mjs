@@ -17,7 +17,42 @@ async function writePng(input, dest, size = 1024) {
   console.log("wrote", dest);
 }
 
-/** Keep bright pixels as white; dark → transparent. */
+/**
+ * Adaptive foreground: keep neon green strokes; flip near-white fill to
+ * transparent so android-icon-background (#000) shows through on launchers.
+ */
+async function writeForeground(input, dest, size = 1024) {
+  const { data, info } = await sharp(input)
+    .resize(size, size, { fit: "cover" })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const lum = (r + g + b) / 3;
+    const nearWhite =
+      lum > 180 && Math.abs(r - g) < 50 && Math.abs(g - b) < 50;
+    const greenStroke = g > 120 && g > r * 1.15 && g > b * 1.15;
+    if (nearWhite && !greenStroke) {
+      data[i] = 0;
+      data[i + 1] = 0;
+      data[i + 2] = 0;
+      data[i + 3] = 0;
+    }
+  }
+
+  await sharp(data, {
+    raw: { width: info.width, height: info.height, channels: 4 },
+  })
+    .png()
+    .toFile(dest);
+  console.log("wrote", dest);
+}
+
+/** Keep bright/green pixels as white; dark → transparent. */
 async function writeMonochrome(input, dest) {
   const { data, info } = await sharp(input)
     .resize(1024, 1024, { fit: "cover" })
@@ -26,8 +61,12 @@ async function writeMonochrome(input, dest) {
     .toBuffer({ resolveWithObject: true });
 
   for (let i = 0; i < data.length; i += 4) {
-    const lum = (data[i] + data[i + 1] + data[i + 2]) / 3;
-    if (lum < 90) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const lum = (r + g + b) / 3;
+    const greenStroke = g > 120 && g > r * 1.15 && g > b * 1.15;
+    if (lum < 90 && !greenStroke) {
       data[i] = 0;
       data[i + 1] = 0;
       data[i + 2] = 0;
@@ -69,7 +108,7 @@ async function writeBackground(dest) {
 await writePng(srcMain, path.join(outDir, "icon.png"));
 await writePng(srcMain, path.join(outDir, "splash-icon.png"));
 await writePng(srcMain, path.join(outDir, "favicon.png"), 48);
-await writePng(srcFg, path.join(outDir, "android-icon-foreground.png"));
+await writeForeground(srcFg, path.join(outDir, "android-icon-foreground.png"));
 await writeBackground(path.join(outDir, "android-icon-background.png"));
 await writeMonochrome(
   srcMono,
