@@ -160,6 +160,7 @@ import {
   revealSecretValue,
   unlockVault,
   upsertLocalSecret,
+  vaultMsUntilLock,
   type StoredSecret,
 } from "./secretsStore";
 import { enqueueOutbox, listOutbox, removeOutboxItem } from "./outbox";
@@ -401,6 +402,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [notes, setNotes] = useState<SyncNote[]>([]);
   const [secrets, setSecrets] = useState<StoredSecret[]>([]);
   const [vaultUnlocked, setVaultUnlocked] = useState(false);
+  const [vaultUnlockEpoch, setVaultUnlockEpoch] = useState(0);
   const [folderSyncStatus, setFolderSyncStatus] = useState("idle");
   const sessionRef = useRef<MobileSession | null>(null);
   const catchUpSharedToPeerRef = useRef<(deviceId: string) => Promise<void>>(
@@ -2440,7 +2442,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const unlockSecrets = useCallback(async () => {
     const ok = await unlockVault();
-    setVaultUnlocked(ok && isVaultUnlocked());
+    const unlocked = ok && isVaultUnlocked();
+    setVaultUnlocked(unlocked);
+    if (unlocked) setVaultUnlockEpoch((n) => n + 1);
     return ok;
   }, []);
 
@@ -2449,10 +2453,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setVaultUnlocked(false);
   }, []);
 
+  // Flip UI lock when the in-memory unlock TTL expires.
+  useEffect(() => {
+    if (!vaultUnlocked) return;
+    const remaining = vaultMsUntilLock();
+    if (remaining <= 0) {
+      lockVault();
+      setVaultUnlocked(false);
+      return;
+    }
+    const id = setTimeout(() => {
+      lockVault();
+      setVaultUnlocked(false);
+    }, remaining);
+    return () => clearTimeout(id);
+  }, [vaultUnlocked, vaultUnlockEpoch]);
+
   const enableSecretsVault = useCallback(async () => {
     try {
       const { keyHex, created } = await ensureVaultKey();
       setVaultUnlocked(true);
+      setVaultUnlockEpoch((n) => n + 1);
       if (created) {
         await queueVaultKeyShare(keyHex);
         const s = sessionRef.current;
@@ -2489,10 +2510,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const ok = await unlockVault();
         if (!ok) throw new Error("vault locked");
         setVaultUnlocked(true);
+        setVaultUnlockEpoch((n) => n + 1);
       }
       const { secrets: next, secret, pending } = await upsertLocalSecret(input);
       setSecrets(next);
       setVaultUnlocked(true);
+      setVaultUnlockEpoch((n) => n + 1);
       const s = sessionRef.current;
       if (s?.isOpen) {
         try {
@@ -2550,6 +2573,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const ok = await unlockVault();
       if (!ok) throw new Error("vault locked");
       setVaultUnlocked(true);
+      setVaultUnlockEpoch((n) => n + 1);
     }
     return Promise.resolve(revealSecretValue(secret));
   }, []);

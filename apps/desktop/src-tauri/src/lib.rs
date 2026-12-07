@@ -143,10 +143,50 @@ fn clear_vault_key() -> Result<(), String> {
     keys::clear_vault_key().map_err(|e| e.to_string())
 }
 
-/// UI already asked; Credential Manager is bound to the signed-in Windows user.
+/// Windows Hello / PIN when available; soft-allow when the device has none.
+///
+/// Uses a short PowerShell WinRT probe so we do not pull the heavy `windows`
+/// crate (which has been crashing `rustc`/`sccache` on this toolchain). Any
+/// probe failure falls through to `Ok(true)` — Credential Manager still binds
+/// the vault key to the signed-in user.
 #[tauri::command]
 fn confirm_vault_unlock() -> Result<bool, String> {
-    Ok(true)
+    #[cfg(windows)]
+    {
+        const SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+try {
+  $null = [Windows.Security.Credentials.UI.UserConsentVerifier,Windows.Security.Credentials.UI,ContentType=WindowsRuntime]
+  $availOp = [Windows.Security.Credentials.UI.UserConsentVerifier]::CheckAvailabilityAsync()
+  $availOp.AsTask().Wait()
+  $avail = $availOp.GetResults()
+  if ($avail -ne 'Available') { exit 0 }
+  $verifyOp = [Windows.Security.Credentials.UI.UserConsentVerifier]::RequestVerificationAsync('Unlock involvex Secrets vault')
+  $verifyOp.AsTask().Wait()
+  $result = $verifyOp.GetResults()
+  if ($result -eq 'Verified') { exit 0 }
+  if ($result -eq 'Canceled' -or $result -eq 'RetriesExhausted') { exit 2 }
+  exit 0
+} catch {
+  exit 0
+}
+"#;
+        match std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT])
+            .output()
+        {
+            Ok(out) => match out.status.code() {
+                Some(2) => Ok(false),
+                // 0 / missing / other → soft-allow
+                _ => Ok(true),
+            },
+            Err(_) => Ok(true),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(true)
+    }
 }
 
 #[tauri::command]

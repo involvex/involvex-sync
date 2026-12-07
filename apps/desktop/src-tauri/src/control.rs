@@ -17,6 +17,9 @@ pub const CONTROL_PORT: u16 = 17_392;
 #[serde(rename_all = "camelCase")]
 pub struct ControlSnapshot {
     pub active_peer_id: Option<String>,
+    /// How the active peer is currently reachable: `"lan"`, `"relay"`, or unset.
+    #[serde(default)]
+    pub active_peer_path: Option<String>,
     pub peers: Vec<ControlPeer>,
     pub notes: Vec<ControlNote>,
     #[serde(default)]
@@ -62,6 +65,8 @@ struct StatusBody {
     window_visible: bool,
     active_peer_id: Option<String>,
     active_peer_rtt_ms: Option<u32>,
+    /// `"lan"` | `"relay"` when the active peer is reachable.
+    active_peer_path: Option<String>,
     peer_count: usize,
 }
 
@@ -147,13 +152,18 @@ async fn handle(
             let body = StatusBody {
                 ok: true,
                 control: true,
-                peer_connected: ws.peer_connected,
+                peer_connected: ws.peer_connected
+                    || snap_guard
+                        .active_peer_path
+                        .as_deref()
+                        .is_some_and(|p| p == "lan" || p == "relay"),
                 peer_addr: ws.peer_addr,
                 listening: ws.listening,
                 lan_port: ws.port,
                 window_visible: visible,
                 active_peer_id: snap_guard.active_peer_id.clone(),
                 active_peer_rtt_ms,
+                active_peer_path: snap_guard.active_peer_path.clone(),
                 peer_count: snap_guard.peers.len(),
             };
             (

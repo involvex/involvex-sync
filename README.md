@@ -63,6 +63,8 @@ With the desktop app running:
 
 ```bash
 bun run isync -- status
+bun run isync -- --json status           # machine-readable status / peers /
+bun run isync -- --json peers            # notes list / clipboard history
 bun run isync -- peers
 bun run isync -- peer use <deviceId>
 bun run isync -- notes list
@@ -81,6 +83,20 @@ bun run isync -- find
 bun run isync -- show
 bun run isync -- keyboard type "hello"
 bun run isync -- keyboard key enter
+```
+
+**Shell completions** (regenerate from the command tree with
+`bun run scripts/generate-isync-completions.ts`):
+
+```bash
+# Bash
+source scripts/completions/isync.bash
+
+# Zsh
+fpath+=("$PWD/scripts/completions"); autoload -Uz compinit; compinit
+
+# PowerShell (current session)
+. .\scripts\completions\isync.ps1
 ```
 
 Desktop **Screenshot** (Send / Commands): `adb exec-out screencap -p` → PC
