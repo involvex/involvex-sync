@@ -14,7 +14,7 @@
     "android": {
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
-        "backgroundColor": "#0b1220",
+        "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -84,7 +84,7 @@
         "expo-notifications",
         {
           "icon": "./assets/icon.png",
-          "color": "#3d7eff"
+          "color": "#00ff66"
         }
       ],
       "./modules/invx-share/app.plugin.js",
@@ -110,7 +110,7 @@
         {
           "image": "./assets/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#0b1220",
+          "backgroundColor": "#000000",
           "imageWidth": 200
         }
       ],
