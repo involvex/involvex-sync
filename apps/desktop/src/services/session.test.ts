@@ -155,7 +155,7 @@ describe("SyncSession peer routing", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.cmd).toBe("ws_send_to");
     expect(sent[0]?.connId).toBe(7);
-    const frame = parseFrame(sent[0]!.message);
+    const frame = parseFrame(sent[0].message);
     const opened = decryptFrame(frame!, a, peerKeys(desk));
     expect(opened).toMatchObject({
       ok: true,
@@ -425,9 +425,16 @@ describe("SyncSession peer routing", () => {
     );
     await session.handleIncomingRaw(serializeFrame(frame), 8);
 
-    await expect(session.sendClipboard("to phone")).rejects.toThrow(
-      "active device socket unknown",
-    );
+    // Bun types `toThrow` as void, so `await expect(...).rejects.toThrow`
+    // trips await-thenable; assert the rejection via try/catch instead.
+    let thrown: unknown;
+    try {
+      await session.sendClipboard("to phone");
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toContain("active device socket unknown");
   });
 
   test("removePeer drops the socket mapping", async () => {
