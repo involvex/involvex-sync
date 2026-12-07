@@ -22,7 +22,8 @@ pub struct FolderSyncState {
 
 struct WatcherInner {
     _watcher: RecommendedWatcher,
-    root: PathBuf,
+    /// Kept so the watch root stays owned for the watcher lifetime.
+    _root: PathBuf,
     stop: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -256,7 +257,7 @@ pub fn start_watch(app: AppHandle, state: &FolderSyncState, dir: String) -> Resu
 
     *state.inner.lock() = Some(WatcherInner {
         _watcher: watcher,
-        root: root_can.clone(),
+        _root: root_can.clone(),
         stop,
     });
 

@@ -21,6 +21,10 @@ import {
   type DriveFileMeta,
   type DriveTokens,
 } from "../drive";
+import {
+  scheduleSecretClipboardClear,
+  SECRET_CLIPBOARD_CLEAR_MS,
+} from "../secretsStore";
 import { useSession } from "../sessionContext";
 import { useTheme } from "../themeContext";
 import { makeStyles } from "../ui/styles";
@@ -68,6 +72,9 @@ export function FilesScreen() {
   const [secretValue, setSecretValue] = useState("");
   const [secretKind, setSecretKind] = useState<SecretKind>("api_key");
   const [revealed, setRevealed] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!vaultUnlocked) setRevealed({});
+  }, [vaultUnlocked]);
   const [driveTokens, setDriveTokens] = useState<DriveTokens | null>(null);
   const [driveFiles, setDriveFiles] = useState<DriveFileMeta[]>([]);
   const [driveBusy, setDriveBusy] = useState(false);
@@ -600,7 +607,20 @@ export function FilesScreen() {
                 <Pressable
                   onPress={() => {
                     const value = revealed[s.id];
-                    if (value) void Clipboard.setStringAsync(value);
+                    if (!value) return;
+                    void (async () => {
+                      await Clipboard.setStringAsync(value);
+                      scheduleSecretClipboardClear(value, {
+                        read: () => Clipboard.getStringAsync(),
+                        write: async (next) => {
+                          await Clipboard.setStringAsync(next);
+                        },
+                      });
+                      Alert.alert(
+                        "Copied",
+                        `Clipboard clears in ${SECRET_CLIPBOARD_CLEAR_MS / 1000}s if unchanged.`,
+                      );
+                    })();
                   }}
                 >
                   <Text style={styles.linkText}>Copy</Text>

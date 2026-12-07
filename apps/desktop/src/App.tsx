@@ -152,8 +152,11 @@ import {
   peekVaultKeyHex,
   queueVaultKeyShare,
   revealSecretValue,
+  scheduleSecretClipboardClear,
+  SECRET_CLIPBOARD_CLEAR_MS,
   unlockVault,
   upsertLocalSecret,
+  vaultMsUntilLock,
   type StoredSecret,
 } from "./services/secretsStore";
 import { NotesVaultPanel } from "./components/NotesVaultPanel";
@@ -348,6 +351,8 @@ export default function App() {
   const [notes, setNotes] = useState<SyncNote[]>(() => loadNotes());
   const [secrets, setSecrets] = useState<StoredSecret[]>(() => loadSecrets());
   const [vaultUnlocked, setVaultUnlocked] = useState(false);
+  /** Bumps when unlock succeeds so the auto-lock timer reschedules. */
+  const [vaultUnlockEpoch, setVaultUnlockEpoch] = useState(0);
   const [noteTitle, setNoteTitle] = useState("");
   const [noteBody, setNoteBody] = useState("");
   const [editingNoteId, setEditingNoteId] = useState<string | undefined>();
@@ -452,6 +457,25 @@ export default function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4200);
   }, []);
+
+  // Flip UI lock when the in-memory unlock TTL expires (not only on next read).
+  useEffect(() => {
+    if (!vaultUnlocked) return;
+    const remaining = vaultMsUntilLock();
+    if (remaining <= 0) {
+      lockVault();
+      setVaultUnlocked(false);
+      setRevealedSecrets({});
+      return;
+    }
+    const id = window.setTimeout(() => {
+      lockVault();
+      setVaultUnlocked(false);
+      setRevealedSecrets({});
+      toast("Secrets vault locked", "info");
+    }, remaining);
+    return () => window.clearTimeout(id);
+  }, [vaultUnlocked, vaultUnlockEpoch, toast]);
 
   const handleFilesystemDrop = useCallback(
     async (paths: string[]) => {
@@ -1078,6 +1102,20 @@ export default function App() {
   const live = Boolean(peer && lan?.status.peerConnected);
   const liveRef = useRef(live);
   liveRef.current = live;
+  const activeOnLan = Boolean(
+    activePeerId &&
+    (session?.connIdFor(activePeerId) !== undefined ||
+      (live && peer?.deviceId === activePeerId)),
+  );
+  const activeOnRelay = Boolean(
+    activePeerId && relays.get(activePeerId)?.isReady,
+  );
+  const activePeerPath: "lan" | "relay" | null = activeOnLan
+    ? "lan"
+    : activeOnRelay
+      ? "relay"
+      : null;
+  const peerReachable = activePeerPath != null;
   // Clipboard/link/file send work over LAN or relay (same as Send link/file).
   const canSend = live || relayEnabled;
 
@@ -1424,12 +1462,14 @@ export default function App() {
     const s = sessionRef.current;
     const snap = {
       activePeerId,
+      activePeerPath,
       peers: peers.map((p) => ({
         deviceId: p.deviceId,
         name: p.name,
         connected:
           s?.connIdFor(p.deviceId) !== undefined ||
-          (live && p.deviceId === activePeerId),
+          (live && p.deviceId === activePeerId) ||
+          Boolean(relays.get(p.deviceId)?.isReady),
         rttMs: s?.rttFor(p.deviceId) ?? null,
       })),
       notes: notes.map((n) => ({
@@ -1444,16 +1484,25 @@ export default function App() {
         updatedAt: e.updatedAt,
       })),
     };
+    // Prefer the live active RTT so isync status does not lag the badge.
+    if (activePeerId && activeRttMs != null) {
+      const row = snap.peers.find((p) => p.deviceId === activePeerId);
+      if (row) row.rttMs = activeRttMs;
+    }
     void invoke("control_publish_snapshot", { snap }).catch((err) =>
       log(`control snapshot: ${String(err)}`),
     );
   }, [
     peers,
     activePeerId,
+    activePeerPath,
+    activeRttMs,
     notes,
     history,
     live,
     lan?.status.peerConnected,
+    relays,
+    relayStatus,
     log,
   ]);
 
@@ -3063,20 +3112,24 @@ export default function App() {
               {lan?.status.listening ? "LAN up" : "LAN…"}
               {lan?.ip ? ` · ${lan.ip}:${lan.port}` : ""}
             </span>
-            <span className={`pill ${live ? "live" : ""}`}>
+            <span className={`pill ${peerReachable ? "live" : ""}`}>
               <span className="dot" />
-              {live
+              {activePeerPath === "lan"
                 ? `Live · ${lan?.status.peerAddr ?? peer?.name}`
-                : peers.length > 1
-                  ? `${peers.length} devices · offline`
-                  : peer
-                    ? "Paired · offline"
-                    : "No peer"}
+                : activePeerPath === "relay"
+                  ? `Relay · ${peer?.name ?? "peer"}`
+                  : peers.length > 1
+                    ? `${peers.length} devices · offline`
+                    : peer
+                      ? "Paired · offline"
+                      : "No peer"}
             </span>
-            {live && activeRttMs != null ? (
+            {peerReachable && activeRttMs != null ? (
               <span className={`pill ${activeRttMs < 200 ? "live" : "warn"}`}>
-                RTT {activeRttMs} ms
+                RTT {activeRttMs} ms · {activePeerPath}
               </span>
+            ) : activePeerPath === "relay" ? (
+              <span className="pill live">via relay</span>
             ) : null}
           </div>
         </header>
@@ -3656,7 +3709,9 @@ export default function App() {
             onUnlockVault={() => {
               void (async () => {
                 const ok = await unlockVault();
-                setVaultUnlocked(ok && isVaultUnlocked());
+                const unlocked = ok && isVaultUnlocked();
+                setVaultUnlocked(unlocked);
+                if (unlocked) setVaultUnlockEpoch((n) => n + 1);
                 if (!ok) toast("Could not unlock vault", "err");
               })();
             }}
@@ -3665,6 +3720,7 @@ export default function App() {
                 try {
                   const { keyHex, created } = await ensureVaultKey();
                   setVaultUnlocked(true);
+                  setVaultUnlockEpoch((n) => n + 1);
                   if (created) {
                     queueVaultKeyShare(keyHex);
                     const s = sessionRef.current;
@@ -3695,6 +3751,7 @@ export default function App() {
                     if (!ok) throw new Error("vault locked");
                   }
                   setVaultUnlocked(true);
+                  setVaultUnlockEpoch((n) => n + 1);
                   const {
                     secrets: next,
                     secret,
@@ -3748,6 +3805,7 @@ export default function App() {
                     const ok = await unlockVault();
                     if (!ok) throw new Error("vault locked");
                     setVaultUnlocked(true);
+                    setVaultUnlockEpoch((n) => n + 1);
                   }
                   const value = revealSecretValue(sec);
                   setRevealedSecrets((prev) => ({
@@ -3761,8 +3819,18 @@ export default function App() {
             }}
             onCopySecret={(secretId) => {
               const value = revealedSecrets[secretId];
-              if (value) void writeText(value);
-              toast("Copied", "ok");
+              if (!value) return;
+              void (async () => {
+                await writeText(value);
+                scheduleSecretClipboardClear(value, {
+                  read: () => readText(),
+                  write: (next) => writeText(next),
+                });
+                toast(
+                  `Copied — clears in ${SECRET_CLIPBOARD_CLEAR_MS / 1000}s`,
+                  "ok",
+                );
+              })();
             }}
             onDeleteSecret={(sec) => {
               const { secrets: next, pending } = deleteLocalSecret(sec.id);

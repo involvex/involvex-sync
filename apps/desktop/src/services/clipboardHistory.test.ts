@@ -39,8 +39,10 @@ beforeEach(() => {
 describe("clipboardHistory shared merge", () => {
   test("append returns entry for fan-out", () => {
     const { entries, entry } = appendClipboardHistory("hello", "out");
-    expect(entry?.text).toBe("hello");
-    expect(entries[0]?.id).toBe(entry?.id);
+    expect(entry).toBeDefined();
+    if (!entry) throw new Error("expected entry");
+    expect(entry.text).toBe("hello");
+    expect(entries[0]?.id).toBe(entry.id);
   });
 
   test("peer upsert replaces same-text local append", () => {

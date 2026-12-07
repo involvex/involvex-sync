@@ -4,10 +4,7 @@ Shippable work queue. Detailed feature notes live in [`suggestions.md`](suggesti
 
 ## Now
 
-- [ ] A3. Connection quality (RTT) indicator
-- [ ] A4. `isync --json` + shell completions
-- [ ] A5. Windows "Send to phone" context menu + drag-and-drop
-- [ ] A6. Biometric/quick unlock for the secrets vault
+_(empty — pick the next item from Later or suggestions.md)_
 
 ## Later
 
@@ -29,3 +26,7 @@ Shippable work queue. Detailed feature notes live in [`suggestions.md`](suggesti
 ## Done
 
 - [x] A1. Clipboard history: search, pin/favourites, retention settings
+- [x] A3. Connection quality (RTT) indicator
+- [x] A4. `isync --json` + shell completions
+- [x] A5. Windows "Send to phone" context menu + drag-and-drop
+- [x] A6. Biometric/quick unlock for the secrets vault

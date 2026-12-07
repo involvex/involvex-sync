@@ -7,6 +7,7 @@
  */
 
 import { parseAllowedUrl } from "@involvex/protocol";
+import { TOP_LEVEL_COMMANDS } from "./commandTree";
 
 const CONTROL = "http://127.0.0.1:17392";
 
@@ -20,6 +21,7 @@ type Status = {
   windowVisible?: boolean;
   activePeerId?: string | null;
   activePeerRttMs?: number | null;
+  activePeerPath?: string | null;
   peerCount?: number;
   error?: string;
 };
@@ -28,6 +30,7 @@ type ControlPeer = {
   deviceId: string;
   name: string;
   connected: boolean;
+  rttMs?: number | null;
 };
 
 type ControlNote = {
@@ -41,6 +44,13 @@ function usage(exitCode = 1): never {
   console.log(`isync — involvex Sync CLI
 
 Usage:
+  isync [--json] <command> …
+
+Global flags:
+  --json                       Machine-readable JSON for status / peers /
+                               notes list / clipboard history
+
+Commands:
   isync status                 Desktop + peer status
   isync show                   Bring the desktop window forward
   isync peers                  List paired peers
@@ -68,6 +78,24 @@ Requires the desktop app running for share / push / find / keyboard / screenshot
 mirror / escrcpy / peers / notes / file / remote / status.
 `);
   process.exit(exitCode);
+}
+
+function emitJson(value: unknown): void {
+  console.log(JSON.stringify(value, null, 2));
+}
+
+/** Pull global `--json` (anywhere) out of argv; return remaining positionals. */
+function parseArgv(argv: string[]): { json: boolean; args: string[] } {
+  let json = false;
+  const args: string[] = [];
+  for (const a of argv) {
+    if (a === "--json") {
+      json = true;
+      continue;
+    }
+    args.push(a);
+  }
+  return { json, args };
 }
 
 async function control(
@@ -188,16 +216,31 @@ async function readStdin(): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  const [cmd, sub, ...rest] = process.argv.slice(2);
+  const { json, args } = parseArgv(process.argv.slice(2));
+  const [cmd, sub, ...rest] = args;
   if (!cmd || cmd === "-h" || cmd === "--help" || cmd === "help") {
     usage(cmd ? 0 : 1);
+  }
+  if (!TOP_LEVEL_COMMANDS.includes(cmd)) {
+    console.error(`unknown command: ${cmd}`);
+    usage();
   }
 
   if (cmd === "status") {
     const st = await requireDesktop();
-    const peer = st.peerConnected
-      ? `peer connected${st.peerAddr ? ` (${st.peerAddr})` : ""}`
-      : "no peer";
+    if (json) {
+      emitJson(st);
+      return;
+    }
+    const path =
+      st.activePeerPath === "lan" || st.activePeerPath === "relay"
+        ? st.activePeerPath
+        : null;
+    const peer = path
+      ? `peer via ${path}${st.peerAddr && path === "lan" ? ` (${st.peerAddr})` : ""}`
+      : st.peerConnected
+        ? `peer connected${st.peerAddr ? ` (${st.peerAddr})` : ""}`
+        : "no peer";
     const peerInfo =
       st.peerCount != null
         ? ` · ${st.peerCount} paired${st.activePeerId ? ` · active ${st.activePeerId}` : ""}`
@@ -352,12 +395,17 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     const peers = JSON.parse(text) as ControlPeer[];
+    if (json) {
+      emitJson(peers);
+      return;
+    }
     if (peers.length === 0) {
       console.log("no peers paired");
       return;
     }
     for (const p of peers) {
-      console.log(`${p.connected ? "●" : "○"} ${p.name}\t${p.deviceId}`);
+      const rtt = p.rttMs != null ? `\trtt ${p.rttMs}ms` : "";
+      console.log(`${p.connected ? "●" : "○"} ${p.name}\t${p.deviceId}${rtt}`);
     }
     return;
   }
@@ -386,6 +434,10 @@ async function main(): Promise<void> {
         process.exit(1);
       }
       const notes = JSON.parse(text) as ControlNote[];
+      if (json) {
+        emitJson(notes);
+        return;
+      }
       if (notes.length === 0) {
         console.log("no notes");
         return;
@@ -533,6 +585,10 @@ async function main(): Promise<void> {
       const filtered = q
         ? rows.filter((row) => row.text.toLowerCase().includes(q))
         : rows;
+      if (json) {
+        emitJson({ query: query.trim() || null, entries: filtered });
+        return;
+      }
       if (filtered.length === 0) {
         console.log(q ? "(no matches)" : "(empty)");
         return;

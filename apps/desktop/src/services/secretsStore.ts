@@ -13,6 +13,8 @@ const KEY = "invx.secrets";
 const STORAGE_WRAP_KEY = "invx.secrets.wrapKey";
 const STORAGE_ENVELOPE_V1 = "invx.secrets.v1";
 const UNLOCK_TTL_MS = 5 * 60_000;
+/** Clear OS clipboard after copying a secret, if it still holds that value. */
+export const SECRET_CLIPBOARD_CLEAR_MS = 30_000;
 
 export type StoredSecret = {
   id: string;
@@ -127,9 +129,40 @@ export function isVaultUnlocked(): boolean {
   return true;
 }
 
+/** ms until auto-lock, or 0 when locked / expired. */
+export function vaultMsUntilLock(): number {
+  if (!unlockedKey) return 0;
+  return Math.max(0, unlockExpiresAt - Date.now());
+}
+
 export function lockVault(): void {
   unlockedKey = null;
   unlockExpiresAt = 0;
+}
+
+/**
+ * Schedule clearing the OS clipboard if it still equals `value`.
+ * Call after writing a secret; skips wipe when the user copied something else.
+ */
+export function scheduleSecretClipboardClear(
+  value: string,
+  opts: {
+    read: () => Promise<string | null | undefined>;
+    write: (next: string) => Promise<void>;
+    delayMs?: number;
+  },
+): void {
+  const delay = opts.delayMs ?? SECRET_CLIPBOARD_CLEAR_MS;
+  window.setTimeout(() => {
+    void (async () => {
+      try {
+        const current = await opts.read();
+        if (current === value) await opts.write("");
+      } catch {
+        // ignore clipboard races
+      }
+    })();
+  }, delay);
 }
 
 function touchUnlock(keyHex: string): void {

@@ -53,6 +53,7 @@ With the desktop app running:
 
 ```bash
 bun run isync -- status
+bun run isync -- --json status
 bun run isync -- clipboard get
 bun run isync -- clipboard set "hello from PC"
 bun run isync -- clipboard push
@@ -65,6 +66,7 @@ bun run isync -- show
 bun run isync -- keyboard type "hello"
 bun run isync -- keyboard key enter
 # optional global shim: bun link --cwd apps/cli
+# completions: bun run scripts/generate-isync-completions.ts → scripts/completions/
 ```
 
 ### Mobile (Expo / Android)
