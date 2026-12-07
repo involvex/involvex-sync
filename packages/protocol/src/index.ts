@@ -20,6 +20,7 @@ export {
 } from "./crypto";
 export {
   adbScreencapRequestBody,
+  screenStreamBody,
   clipboardHistoryDeleteBody,
   clipboardHistoryUpsertBody,
   clipboardUpdateBody,
@@ -88,6 +89,7 @@ export {
   PREFERRED_CLIPBOARD_IMAGE_BYTES,
   PROTOCOL_VERSION,
   type AdbScreencapRequestPayload,
+  type ScreenStreamPayload,
   type ClipboardHistoryDeletePayload,
   type ClipboardHistoryUpsertPayload,
   type ClipboardUpdatePayload,

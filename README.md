@@ -97,6 +97,12 @@ launches the Escrcpy GUI with `--device-id=`. Paths are configurable under
 Settings (or `ESCRCPY_SCRCPY` / PATH). This is USB/Wi‑Fi ADB only — not the
 Sync relay.
 
+**LAN HTTP screen stream:** phone Home → **Start stream** (MediaProjection
+consent) hosts an MJPEG watch page on port `17393`. Open the listed URL in a
+browser on the same Wi‑Fi, or use desktop Commands → **Open screen stream**.
+JPEG frames stay on the LAN; only stream URLs cross Sync. Needs a native
+rebuild after pulling (`invx-screenstream` module).
+
 ```bash
 bun run isync -- screenshot
 bun run isync -- mirror start

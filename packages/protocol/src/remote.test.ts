@@ -6,6 +6,7 @@ import {
   generateDeviceKeys,
   remoteCommandBody,
   remoteCommandResultBody,
+  screenStreamBody,
   serializeFrame,
   parseFrame,
 } from "./index";
@@ -76,5 +77,48 @@ describe("adb_screencap_request", () => {
 
   test("rejects empty request id", () => {
     expect(adbScreencapRequestBody("phone", "  ")).toBeNull();
+  });
+});
+
+describe("screen_stream", () => {
+  test("builds listening body with token", () => {
+    const body = screenStreamBody("phone", {
+      listening: true,
+      port: 17393,
+      urls: ["http://192.168.1.10:17393/"],
+      accessToken: "abc123",
+    });
+    expect(body?.payload).toEqual({
+      type: "screen_stream",
+      listening: true,
+      port: 17393,
+      urls: ["http://192.168.1.10:17393/"],
+      accessToken: "abc123",
+    });
+  });
+
+  test("omits token when not listening", () => {
+    const body = screenStreamBody("phone", {
+      listening: false,
+      port: 17393,
+      urls: [],
+      accessToken: "should-drop",
+    });
+    expect(body?.payload).toEqual({
+      type: "screen_stream",
+      listening: false,
+      port: 17393,
+      urls: [],
+    });
+  });
+
+  test("rejects invalid port", () => {
+    expect(
+      screenStreamBody("phone", {
+        listening: true,
+        port: 0,
+        urls: ["http://192.168.1.10:17393/"],
+      }),
+    ).toBeNull();
   });
 });

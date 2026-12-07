@@ -161,6 +161,16 @@ export type SessionHandlers = {
     requestId: string,
     from: string,
   ) => void | Promise<void>;
+  /** Phone LAN HTTP screen-stream status (URLs only; no frames). */
+  onScreenStream?: (
+    info: {
+      listening: boolean;
+      port: number;
+      urls: string[];
+      accessToken?: string;
+    },
+    from: string,
+  ) => void | Promise<void>;
   /**
    * Fired once when a paired device's socket is newly mapped (or remapped to a
    * different conn id). Used to replay notes/secrets/vault catch-up.
@@ -805,6 +815,20 @@ export class SyncSession {
       case "adb_screencap_request": {
         await this.handlers.onAdbScreencapRequest?.(
           payload.requestId,
+          body.from,
+        );
+        break;
+      }
+      case "screen_stream": {
+        await this.handlers.onScreenStream?.(
+          {
+            listening: payload.listening,
+            port: payload.port,
+            urls: payload.urls,
+            ...(payload.accessToken
+              ? { accessToken: payload.accessToken }
+              : {}),
+          },
           body.from,
         );
         break;

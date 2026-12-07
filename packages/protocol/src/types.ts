@@ -37,6 +37,7 @@ export type MessageType =
   | "remote_command"
   | "remote_command_result"
   | "adb_screencap_request"
+  | "screen_stream"
   | "note_upsert"
   | "note_delete"
   | "secret_upsert"
@@ -256,6 +257,20 @@ export type AdbScreencapRequestPayload = {
   requestId: string;
 };
 
+/**
+ * Phone → PC: LAN HTTP screen-stream status (URLs only — no frames).
+ * Desktop may open a token URL in the system browser while on the same LAN.
+ * Frames never travel on the encrypted relay / WebSocket path.
+ */
+export type ScreenStreamPayload = {
+  type: "screen_stream";
+  listening: boolean;
+  port: number;
+  urls: string[];
+  /** Opaque access token for `?token=` links; omit when not listening. */
+  accessToken?: string;
+};
+
 /** Soft caps for synced notes / secrets. */
 export const MAX_NOTES = 100;
 export const MAX_SECRETS = 100;
@@ -349,6 +364,7 @@ export type MessagePayload =
   | RemoteCommandPayload
   | RemoteCommandResultPayload
   | AdbScreencapRequestPayload
+  | ScreenStreamPayload
   | NoteUpsertPayload
   | NoteDeletePayload
   | SecretUpsertPayload
