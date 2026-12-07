@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.6] - 2026-12-07
+
+### Features
+
+- terminal black-and-green app icons
+- add LAN HTTP screen stream with browser watch page
+- A5 send-to-phone context menu and drag-drop
+
+### Fixes
+
+- make adaptive Sync icon black instead of white
+- invoke bun native linter with --no-script
+- format screenstream watch page and stop lint recursion
+- use AndroidConfig.Permissions in screenstream plugin
+- lint and typecheck issues; bump safe desktop deps.
+
+### Other
+
+- style(mobile): collapse nearWhite condition onto single line
+- sync Cargo.lock package version to 0.1.5
+
 ## [0.1.5] - 2026-12-07
 
 ### Other
