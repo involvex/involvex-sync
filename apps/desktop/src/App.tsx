@@ -1,9 +1,11 @@
 import {
   DEFAULT_PORT,
+  DEVICE_STATUS_MAX_AGE_MS,
   MAX_CHUNKED_FILE_BYTES,
   buildPairingPayload,
   deviceFingerprint,
   fromBase64,
+  isFreshDeviceStatus,
   pairingQrText,
   parseAllowedUrl,
   parsePairingQr,
@@ -271,6 +273,18 @@ function isDriveFolder(entry: DriveFileEntry): boolean {
   return entry.mimeType === DRIVE_FOLDER_MIME;
 }
 
+type ActiveBattery = {
+  batteryPercent: number;
+  charging: boolean;
+  ts: number;
+};
+
+/** Hide a battery sample once it is past the receive freshness window. */
+function freshBattery(reading: ActiveBattery | null): ActiveBattery | null {
+  if (!reading || !isFreshDeviceStatus(reading.ts)) return null;
+  return reading;
+}
+
 export default function App() {
   const [identity, setIdentity] = useState<StoredDeviceKeys | null>(null);
   const [peers, setPeers] = useState<StoredPeer[]>([]);
@@ -291,10 +305,9 @@ export default function App() {
   const [firewallMsg, setFirewallMsg] = useState<string>("");
   const [relayStatus, setRelayStatus] = useState<string>("off");
   const [activeRttMs, setActiveRttMs] = useState<number | null>(null);
-  const [activeBattery, setActiveBattery] = useState<{
-    batteryPercent: number;
-    charging: boolean;
-  } | null>(null);
+  const [activeBattery, setActiveBattery] = useState<ActiveBattery | null>(
+    null,
+  );
   /** Bumps when any peer's battery reading changes so the snapshot effect re-runs. */
   const [deviceStatusEpoch, setDeviceStatusEpoch] = useState(0);
   const [relayEnabled, setRelayEnabled] = useState(
@@ -798,6 +811,7 @@ export default function App() {
           setActiveBattery({
             batteryPercent: status.batteryPercent,
             charging: status.charging,
+            ts: status.ts,
           });
         }
       },
@@ -981,6 +995,7 @@ export default function App() {
           ? {
               batteryPercent: batt.batteryPercent,
               charging: batt.charging,
+              ts: batt.ts,
             }
           : null,
       );
@@ -1141,12 +1156,27 @@ export default function App() {
       ? "relay"
       : null;
   const peerReachable = activePeerPath != null;
+  const shownBattery = freshBattery(activeBattery);
   // Clipboard/link/file send work over LAN or relay (same as Send link/file).
   const canSend = live || relayEnabled;
 
   useEffect(() => {
     if (!peerReachable) setActiveBattery(null);
   }, [peerReachable]);
+
+  // A reading is fresh when it arrives, then ages out with no further frames.
+  // Bump the snapshot so the pill, tray, and isync status drop it together.
+  useEffect(() => {
+    if (!activeBattery) return;
+    const delay = activeBattery.ts + DEVICE_STATUS_MAX_AGE_MS + 1 - Date.now();
+    const id = window.setTimeout(
+      () => {
+        setDeviceStatusEpoch((n) => n + 1);
+      },
+      Math.max(0, delay),
+    );
+    return () => window.clearTimeout(id);
+  }, [activeBattery]);
 
   // Early ws-message queue so cold-start pair requests are not dropped.
   useEffect(() => {
@@ -1524,11 +1554,11 @@ export default function App() {
       const row = snap.peers.find((p) => p.deviceId === activePeerId);
       if (row) row.rttMs = activeRttMs;
     }
-    if (activePeerId && activeBattery) {
+    if (activePeerId && shownBattery) {
       const row = snap.peers.find((p) => p.deviceId === activePeerId);
       if (row) {
-        row.batteryPercent = activeBattery.batteryPercent;
-        row.charging = activeBattery.charging;
+        row.batteryPercent = shownBattery.batteryPercent;
+        row.charging = shownBattery.charging;
       }
     }
     void invoke("control_publish_snapshot", { snap }).catch((err) =>
@@ -1537,8 +1567,8 @@ export default function App() {
 
     const activeName =
       peers.find((p) => p.deviceId === activePeerId)?.name ?? "peer";
-    const battPart = activeBattery
-      ? ` · ${activeBattery.batteryPercent}%${activeBattery.charging ? " ⚡" : ""}`
+    const battPart = shownBattery
+      ? ` · ${shownBattery.batteryPercent}%${shownBattery.charging ? " ⚡" : ""}`
       : "";
     const tooltip = peerReachable
       ? `involvex Sync · ${activeName}${battPart}`
@@ -1551,7 +1581,7 @@ export default function App() {
     activePeerId,
     activePeerPath,
     activeRttMs,
-    activeBattery,
+    shownBattery,
     deviceStatusEpoch,
     notes,
     history,
@@ -3188,12 +3218,12 @@ export default function App() {
             ) : activePeerPath === "relay" ? (
               <span className="pill live">via relay</span>
             ) : null}
-            {activeBattery ? (
+            {shownBattery ? (
               <span
-                className={`pill ${activeBattery.batteryPercent <= 20 && !activeBattery.charging ? "warn" : "live"}`}
+                className={`pill ${shownBattery.batteryPercent <= 20 && !shownBattery.charging ? "warn" : "live"}`}
               >
-                {activeBattery.batteryPercent}%
-                {activeBattery.charging ? " charging" : ""}
+                {shownBattery.batteryPercent}%
+                {shownBattery.charging ? " charging" : ""}
               </span>
             ) : null}
           </div>

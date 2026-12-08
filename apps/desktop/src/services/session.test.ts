@@ -1,5 +1,6 @@
 import { describe, expect, mock, test, beforeEach } from "bun:test";
 import {
+  DEVICE_STATUS_MAX_AGE_MS,
   decryptFrame,
   encryptFrame,
   generateDeviceKeys,
@@ -271,6 +272,42 @@ describe("SyncSession peer routing", () => {
     );
     expect(session.deviceStatusFor(a.deviceId)?.batteryPercent).toBe(64);
     expect(readings).toHaveLength(1);
+  });
+
+  test("deviceStatusFor forgets a stored reading after max age", async () => {
+    const { session, desk } = harness();
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone")]);
+    const ts = Date.now();
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "batt-age",
+            from: a.deviceId,
+            ts,
+            payload: {
+              type: "device_status" as const,
+              batteryPercent: 64,
+              charging: false,
+              ts,
+            },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(session.deviceStatusFor(a.deviceId)?.batteryPercent).toBe(64);
+    const realNow = Date.now;
+    Date.now = () => ts + DEVICE_STATUS_MAX_AGE_MS + 1;
+    try {
+      expect(session.deviceStatusFor(a.deviceId)).toBeUndefined();
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   test("seals outbound frames for the active peer only", async () => {
