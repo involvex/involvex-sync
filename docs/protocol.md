@@ -23,7 +23,7 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `remote_command`, `remote_command_result`, `adb_screencap_request`,
 `screen_stream`, `note_upsert`, `note_delete`, `secret_upsert`,
 `secret_delete`, `vault_key_share`, `clipboard_history_upsert`,
-`clipboard_history_delete`.
+`clipboard_history_delete`, `device_status`.
 
 Chunked files: soft cap 100 MiB, ~64 KiB decoded chunks, `sha256` on
 `file_done`. Legacy `file_transfer` remains for ≤2 MiB.
@@ -83,6 +83,13 @@ Notes / secrets (synced across every connected host):
 
 `keyboard_status`: `{ active, mode? }` where `mode` is `ime` | `a11y` |
 `none`. Older clients may omit `mode`; treat `active` alone as IME-ready.
+
+`device_status` (phone → desktop): `{ batteryPercent` 0–100, `charging`,
+`ts` }. Text-only and relay-queue friendly. Send only while the peer has
+recently answered a ping (do not fill the offline mailbox). Cap outbound
+rate at about once per 60 s per peer (`DEVICE_STATUS_MIN_INTERVAL_MS`).
+Receivers drop samples older than ~2 minutes (`DEVICE_STATUS_MAX_AGE_MS`).
+SSID / Wi‑Fi metadata is intentionally omitted (needs location permission).
 
 ## Signed envelope
 

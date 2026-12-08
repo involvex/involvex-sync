@@ -14,6 +14,7 @@ import * as Clipboard from "expo-clipboard";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Notifications from "expo-notifications";
+import { startDeviceStatusReporter } from "./deviceStatusReporter";
 import {
   createContext,
   useCallback,
@@ -1081,6 +1082,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     startFindPhone,
     pushKeyboardStatus,
   ]);
+
+  // Phone → desktop battery telemetry (only flushed while peers have answered a ping).
+  useEffect(() => {
+    if (!session) return;
+    const reporter = startDeviceStatusReporter((reading) => {
+      session.setDeviceStatus(reading);
+    });
+    return () => reporter.stop();
+  }, [session]);
 
   /**
    * Replay the full notes/secrets/vault snapshot to one host that just

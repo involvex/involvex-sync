@@ -454,4 +454,69 @@ describe("MobileSession multi-host sockets", () => {
     if (!opened.ok) return;
     expect(opened.body.payload).toEqual({ type: "pong", ts });
   });
+
+  test("device_status waits for pong then rate-limits", async () => {
+    const MobileSession = await loadSession();
+    const phone = generateDeviceKeys();
+    const session = new MobileSession(stored(phone, "Phone"), {
+      onShareUrl: () => {},
+      onClipboard: () => {},
+      onStatus: () => {},
+      onLog: () => {},
+    });
+    const desk = generateDeviceKeys();
+    session.setPeers([peer(desk, "Desk", "192.168.1.10")], lanTransport);
+    session.connectAll();
+    await flush();
+    const ws = sockets[0];
+    if (!ws) throw new Error("expected socket");
+    const before = ws.sent.length;
+
+    expect(
+      session.setDeviceStatus({
+        batteryPercent: 80,
+        charging: false,
+        ts: Date.now(),
+      }),
+    ).toBe(0);
+    expect(ws.sent.length).toBe(before);
+
+    const pong = encryptFrame(
+      {
+        v: 1,
+        id: "pong-1",
+        from: desk.deviceId,
+        ts: Date.now(),
+        payload: { type: "pong" as const, ts: Date.now() },
+      },
+      desk,
+      peerKeys(phone),
+    );
+    await session.handleIncomingRaw(serializeFrame(pong), desk.deviceId);
+    // First pong flushes the cached reading.
+    const statusRaw = ws.sent.at(-1);
+    if (!statusRaw) throw new Error("expected device_status");
+    const statusFrame = parseFrame(statusRaw);
+    expect(statusFrame).not.toBeNull();
+    if (!statusFrame) return;
+    const opened = decryptFrame(statusFrame, desk, peerKeys(phone));
+    expect(opened).toMatchObject({ ok: true });
+    if (!opened.ok) return;
+    expect(opened.body.payload.type).toBe("device_status");
+    if (opened.body.payload.type === "device_status") {
+      expect(opened.body.payload.batteryPercent).toBe(80);
+      expect(opened.body.payload.charging).toBe(false);
+      expect(typeof opened.body.payload.ts).toBe("number");
+    }
+
+    const afterFirst = ws.sent.length;
+    expect(
+      session.setDeviceStatus({
+        batteryPercent: 79,
+        charging: true,
+        ts: Date.now(),
+      }),
+    ).toBe(0);
+    expect(ws.sent.length).toBe(afterFirst);
+  });
 });

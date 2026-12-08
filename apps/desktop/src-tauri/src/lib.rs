@@ -58,6 +58,15 @@ fn control_publish_snapshot(
 }
 
 #[tauri::command]
+fn set_tray_tooltip(app: AppHandle, tooltip: String) -> Result<(), String> {
+    let tray = app
+        .tray_by_id("tray")
+        .ok_or_else(|| "tray missing".to_string())?;
+    tray.set_tooltip(Some(tooltip.as_str()))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn ws_send(state: State<'_, AppState>, message: String) -> Result<(), String> {
     state.hub.send_to_peer(message)
 }
@@ -579,6 +588,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_lan_info,
             control_publish_snapshot,
+            set_tray_tooltip,
             ws_send,
             ws_send_to,
             ws_conns,

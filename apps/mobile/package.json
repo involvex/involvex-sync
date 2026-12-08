@@ -21,6 +21,7 @@
     "@ungap/structured-clone": "^1.4.0",
     "expo": "~58.1.1",
     "expo-auth-session": "~58.0.20",
+    "expo-battery": "~58.0.4",
     "expo-camera": "~58.0.14",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",

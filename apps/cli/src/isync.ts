@@ -21,6 +21,8 @@ type Status = {
   windowVisible?: boolean;
   activePeerId?: string | null;
   activePeerRttMs?: number | null;
+  activePeerBatteryPercent?: number | null;
+  activePeerCharging?: boolean | null;
   activePeerPath?: string | null;
   peerCount?: number;
   error?: string;
@@ -31,6 +33,8 @@ type ControlPeer = {
   name: string;
   connected: boolean;
   rttMs?: number | null;
+  batteryPercent?: number | null;
+  charging?: boolean | null;
 };
 
 type ControlNote = {
@@ -247,8 +251,12 @@ async function main(): Promise<void> {
         : "";
     const rttInfo =
       st.activePeerRttMs != null ? ` · rtt ${st.activePeerRttMs}ms` : "";
+    const battInfo =
+      st.activePeerBatteryPercent != null
+        ? ` · battery ${st.activePeerBatteryPercent}%${st.activePeerCharging ? " charging" : ""}`
+        : "";
     console.log(
-      `desktop ok · lan :${st.lanPort ?? "?"} · ${peer}${peerInfo}${rttInfo} · window ${st.windowVisible ? "visible" : "hidden"}`,
+      `desktop ok · lan :${st.lanPort ?? "?"} · ${peer}${peerInfo}${rttInfo}${battInfo} · window ${st.windowVisible ? "visible" : "hidden"}`,
     );
     return;
   }
@@ -405,7 +413,13 @@ async function main(): Promise<void> {
     }
     for (const p of peers) {
       const rtt = p.rttMs != null ? `\trtt ${p.rttMs}ms` : "";
-      console.log(`${p.connected ? "●" : "○"} ${p.name}\t${p.deviceId}${rtt}`);
+      const batt =
+        p.batteryPercent != null
+          ? `\tbattery ${p.batteryPercent}%${p.charging ? " charging" : ""}`
+          : "";
+      console.log(
+        `${p.connected ? "●" : "○"} ${p.name}\t${p.deviceId}${rtt}${batt}`,
+      );
     }
     return;
   }
