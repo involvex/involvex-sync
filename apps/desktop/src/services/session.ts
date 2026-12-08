@@ -26,9 +26,11 @@ import {
   clipboardHistoryDeleteBody,
   clipboardHistoryUpsertBody,
   clipboardUpdateBody,
+  clampBatteryPercent,
   createMessageBody,
   decryptFrame,
   encryptFrame,
+  isFreshDeviceStatus,
   fileAbortBody,
   fileChunkBody,
   fileDoneBody,
@@ -198,7 +200,18 @@ export type SessionHandlers = {
   onRelayError?: (error: string) => void;
   /** Latest app-level RTT sample for one peer. */
   onRtt?: (deviceId: string, rttMs: number) => void;
+  /** Latest phone battery reading for one peer. */
+  onDeviceStatus?: (
+    deviceId: string,
+    status: { batteryPercent: number; charging: boolean; ts: number },
+  ) => void;
   onLog: (line: string) => void;
+};
+
+export type DeviceStatusReading = {
+  batteryPercent: number;
+  charging: boolean;
+  ts: number;
 };
 
 export class SyncSession {
@@ -220,6 +233,8 @@ export class SyncSession {
   private connByDevice = new Map<string, number>();
   /** Last measured application RTT per peer, in ms. */
   private rttByDevice = new Map<string, number>();
+  /** Last phone battery reading per peer. */
+  private deviceStatusByDevice = new Map<string, DeviceStatusReading>();
   /**
    * Pair requests waiting for a decision, each tagged with the socket it
    * arrived on: the accept/reject must go back the same way.
@@ -279,6 +294,10 @@ export class SyncSession {
     for (const deviceId of this.rttByDevice.keys()) {
       if (!this.peerMap.has(deviceId)) this.rttByDevice.delete(deviceId);
     }
+    for (const deviceId of this.deviceStatusByDevice.keys()) {
+      if (!this.peerMap.has(deviceId))
+        this.deviceStatusByDevice.delete(deviceId);
+    }
   }
 
   /** Upsert one pairing. `active` makes it the send target. */
@@ -309,6 +328,7 @@ export class SyncSession {
     this.peerMap.delete(deviceId);
     this.connByDevice.delete(deviceId);
     this.rttByDevice.delete(deviceId);
+    this.deviceStatusByDevice.delete(deviceId);
     if (this.activePeerId === deviceId) {
       const next = this.peerMap.keys().next();
       this.activePeerId = next.done ? null : next.value;
@@ -326,6 +346,7 @@ export class SyncSession {
     this.peerMap.clear();
     this.connByDevice.clear();
     this.rttByDevice.clear();
+    this.deviceStatusByDevice.clear();
     this.activePeerId = null;
     this.peer = null;
     this.pendingPairs = [];
@@ -342,6 +363,7 @@ export class SyncSession {
       if (id === connId) {
         this.connByDevice.delete(deviceId);
         this.rttByDevice.delete(deviceId);
+        this.deviceStatusByDevice.delete(deviceId);
       }
     }
   }
@@ -355,6 +377,23 @@ export class SyncSession {
   activeRtt(): number | undefined {
     if (!this.activePeerId) return undefined;
     return this.rttByDevice.get(this.activePeerId);
+  }
+
+  /** Last known battery reading for one peer, if fresh. */
+  deviceStatusFor(deviceId: string): DeviceStatusReading | undefined {
+    const reading = this.deviceStatusByDevice.get(deviceId);
+    if (!reading) return undefined;
+    if (!isFreshDeviceStatus(reading.ts)) {
+      this.deviceStatusByDevice.delete(deviceId);
+      return undefined;
+    }
+    return reading;
+  }
+
+  /** Last known battery reading for the active peer. */
+  activeDeviceStatus(): DeviceStatusReading | undefined {
+    if (!this.activePeerId) return undefined;
+    return this.deviceStatusFor(this.activePeerId);
   }
 
   /**
@@ -882,6 +921,25 @@ export class SyncSession {
       case "clipboard_history_delete":
         await this.handlers.onClipboardHistoryDelete?.(payload, body.from);
         break;
+      case "device_status": {
+        if (!isFreshDeviceStatus(payload.ts)) {
+          this.handlers.onLog("drop: stale device_status");
+          break;
+        }
+        const batteryPercent = clampBatteryPercent(payload.batteryPercent);
+        if (batteryPercent == null) {
+          this.handlers.onLog("drop: invalid device_status percent");
+          break;
+        }
+        const reading: DeviceStatusReading = {
+          batteryPercent,
+          charging: Boolean(payload.charging),
+          ts: payload.ts,
+        };
+        this.deviceStatusByDevice.set(body.from, reading);
+        this.handlers.onDeviceStatus?.(body.from, reading);
+        break;
+      }
       default:
         this.handlers.onLog("drop: unknown payload");
     }

@@ -29,6 +29,7 @@ import {
   MAX_REMOTE_OUTPUT_CHARS,
   MAX_SECRET_LABEL_CHARS,
   PROTOCOL_VERSION,
+  clampBatteryPercent,
 } from "./types";
 import { normalizeRelativePath } from "./relativePath";
 import { parseAllowedUrl } from "./url";
@@ -558,6 +559,25 @@ export function clipboardHistoryDeleteBody(
       type: "clipboard_history_delete",
       id: entry.id.slice(0, 64),
       updatedAt: entry.updatedAt,
+    },
+    to,
+  );
+}
+
+export function deviceStatusBody(
+  from: string,
+  status: { batteryPercent: number; charging: boolean; ts: number },
+  to?: string,
+): MessageBody | null {
+  const batteryPercent = clampBatteryPercent(status.batteryPercent);
+  if (batteryPercent == null || !Number.isFinite(status.ts)) return null;
+  return createMessageBody(
+    from,
+    {
+      type: "device_status",
+      batteryPercent,
+      charging: Boolean(status.charging),
+      ts: status.ts,
     },
     to,
   );

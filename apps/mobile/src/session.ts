@@ -27,6 +27,8 @@ import {
   clipboardHistoryUpsertBody,
   clipboardUpdateBody,
   decryptFrame,
+  DEVICE_STATUS_MIN_INTERVAL_MS,
+  deviceStatusBody,
   encryptFrame,
   fileAbortBody,
   fileChunkBody,
@@ -93,6 +95,8 @@ type PeerConn = {
   lanProbeTimer: ReturnType<typeof setTimeout> | null;
   /** Desktop replied to an application ping — silence reaping is safe. */
   sawPong: boolean;
+  /** Last outbound device_status for rate limiting. */
+  lastDeviceStatusAt: number;
 };
 
 export type RemoteCommandRequest = {
@@ -216,6 +220,12 @@ export class MobileSession {
   private assemblers = new Map<string, ChunkAssembler>();
   private outboundAbort = new Set<string>();
   private outboundNames = new Map<string, string>();
+  /** Latest battery reading from the reporter; flushed to live peers. */
+  private pendingDeviceStatus: {
+    batteryPercent: number;
+    charging: boolean;
+    ts: number;
+  } | null = null;
 
   constructor(stored: StoredDeviceKeys, handlers: SessionHandlers) {
     this.local = toDeviceKeys(stored);
@@ -256,6 +266,7 @@ export class MobileSession {
           silenceTimer: null,
           lanProbeTimer: null,
           sawPong: false,
+          lastDeviceStatusAt: 0,
         });
       }
     }
@@ -306,6 +317,7 @@ export class MobileSession {
   private teardownConn(conn: PeerConn): void {
     this.clearConnTimers(conn);
     conn.sawPong = false;
+    conn.lastDeviceStatusAt = 0;
     if (conn.ws) {
       conn.ws.onclose = null;
       conn.ws.onerror = null;
@@ -351,6 +363,7 @@ export class MobileSession {
       silenceTimer: null,
       lanProbeTimer: null,
       sawPong: false,
+      lastDeviceStatusAt: 0,
     });
     this.setActivePeer(peer.deviceId);
   }
@@ -495,6 +508,7 @@ export class MobileSession {
     conn.ws = ws;
     conn.ready = false;
     conn.sawPong = false;
+    conn.lastDeviceStatusAt = 0;
     if (conn.dialTimer) clearTimeout(conn.dialTimer);
     conn.dialTimer = setTimeout(() => {
       conn.dialTimer = null;
@@ -575,6 +589,7 @@ export class MobileSession {
       conn.ws = null;
       conn.ready = false;
       conn.sawPong = false;
+      conn.lastDeviceStatusAt = 0;
       this.handlers.onStatus(`disconnected · ${conn.peer.name}`);
       // LAN died: fail over to relay quickly. Keep reconnectAttempts so a
       // both-down cycle still climbs to the 60s cap (reset only on open).
@@ -830,11 +845,18 @@ export class MobileSession {
       case "pong": {
         const conn = this.conns.get(body.from);
         if (conn) {
+          const first = !conn.sawPong;
           conn.sawPong = true;
           this.armSilenceTimer(conn);
+          // First pong proves the peer is live — flush battery without waiting
+          // for the next reporter tick (still rate-limited per peer).
+          if (first) this.flushDeviceStatus();
         }
         break;
       }
+      case "device_status":
+        // Phone → desktop only; ignore inbound.
+        break;
       case "pair_ack":
         break;
       case "share_url": {
@@ -1079,6 +1101,47 @@ export class MobileSession {
       default:
         this.handlers.onLog(`recv unknown payload`);
     }
+  }
+
+  /**
+   * Cache a battery reading and push it to every peer that recently answered
+   * a ping. Rate-limited to {@link DEVICE_STATUS_MIN_INTERVAL_MS} per peer so
+   * we never fill the relay offline mailbox while a desktop is asleep.
+   */
+  setDeviceStatus(reading: {
+    batteryPercent: number;
+    charging: boolean;
+    ts: number;
+  }): number {
+    this.pendingDeviceStatus = reading;
+    return this.flushDeviceStatus();
+  }
+
+  /** Push the cached reading to live peers (sawPong + open socket). */
+  flushDeviceStatus(): number {
+    const reading = this.pendingDeviceStatus;
+    if (!reading) return 0;
+    const now = Date.now();
+    let sent = 0;
+    for (const [deviceId, conn] of this.conns) {
+      if (!conn.sawPong) continue;
+      if (!conn.ready || !conn.ws || conn.ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      if (
+        conn.lastDeviceStatusAt > 0 &&
+        now - conn.lastDeviceStatusAt < DEVICE_STATUS_MIN_INTERVAL_MS
+      ) {
+        continue;
+      }
+      const body = deviceStatusBody(this.local.deviceId, reading, deviceId);
+      if (!body) continue;
+      if (this.sendFrameTo(deviceId, body)) {
+        conn.lastDeviceStatusAt = now;
+        sent += 1;
+      }
+    }
+    return sent;
   }
 
   /** Send to the active host only. */

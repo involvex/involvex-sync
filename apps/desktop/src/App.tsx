@@ -291,6 +291,12 @@ export default function App() {
   const [firewallMsg, setFirewallMsg] = useState<string>("");
   const [relayStatus, setRelayStatus] = useState<string>("off");
   const [activeRttMs, setActiveRttMs] = useState<number | null>(null);
+  const [activeBattery, setActiveBattery] = useState<{
+    batteryPercent: number;
+    charging: boolean;
+  } | null>(null);
+  /** Bumps when any peer's battery reading changes so the snapshot effect re-runs. */
+  const [deviceStatusEpoch, setDeviceStatusEpoch] = useState(0);
   const [relayEnabled, setRelayEnabled] = useState(
     () => loadSettings().relayEnabled,
   );
@@ -786,6 +792,15 @@ export default function App() {
           setActiveRttMs(rttMs);
         }
       },
+      onDeviceStatus: (deviceId, status) => {
+        setDeviceStatusEpoch((n) => n + 1);
+        if (sessionRef.current?.activeDeviceId === deviceId) {
+          setActiveBattery({
+            batteryPercent: status.batteryPercent,
+            charging: status.charging,
+          });
+        }
+      },
       onNotificationMirror: async (note) => {
         if (!settingsRef.current.showPhoneNotifications) {
           log(`notif (ignored): ${note.title}`);
@@ -960,10 +975,20 @@ export default function App() {
     session.setActivePeer(activePeerId);
     if (activePeerId) {
       setActiveRttMs(session.rttFor(activePeerId) ?? null);
+      const batt = session.deviceStatusFor(activePeerId);
+      setActiveBattery(
+        batt
+          ? {
+              batteryPercent: batt.batteryPercent,
+              charging: batt.charging,
+            }
+          : null,
+      );
     } else {
       setActiveRttMs(null);
+      setActiveBattery(null);
     }
-  }, [session, peers, activePeerId]);
+  }, [session, peers, activePeerId, deviceStatusEpoch]);
 
   useEffect(() => {
     if (!session) return;
@@ -1119,6 +1144,10 @@ export default function App() {
   // Clipboard/link/file send work over LAN or relay (same as Send link/file).
   const canSend = live || relayEnabled;
 
+  useEffect(() => {
+    if (!peerReachable) setActiveBattery(null);
+  }, [peerReachable]);
+
   // Early ws-message queue so cold-start pair requests are not dropped.
   useEffect(() => {
     const unsubs: Array<() => void> = [];
@@ -1163,6 +1192,7 @@ export default function App() {
             // Drop socket→device mappings for the socket that just went away.
             if (e.payload.connId !== undefined) {
               sessionRef.current?.forgetConn(e.payload.connId);
+              setDeviceStatusEpoch((n) => n + 1);
             }
           }
           void invoke<LanInfo>("get_lan_info").then(setLan);
@@ -1463,15 +1493,20 @@ export default function App() {
     const snap = {
       activePeerId,
       activePeerPath,
-      peers: peers.map((p) => ({
-        deviceId: p.deviceId,
-        name: p.name,
-        connected:
-          s?.connIdFor(p.deviceId) !== undefined ||
-          (live && p.deviceId === activePeerId) ||
-          Boolean(relays.get(p.deviceId)?.isReady),
-        rttMs: s?.rttFor(p.deviceId) ?? null,
-      })),
+      peers: peers.map((p) => {
+        const batt = s?.deviceStatusFor(p.deviceId);
+        return {
+          deviceId: p.deviceId,
+          name: p.name,
+          connected:
+            s?.connIdFor(p.deviceId) !== undefined ||
+            (live && p.deviceId === activePeerId) ||
+            Boolean(relays.get(p.deviceId)?.isReady),
+          rttMs: s?.rttFor(p.deviceId) ?? null,
+          batteryPercent: batt?.batteryPercent ?? null,
+          charging: batt?.charging ?? null,
+        };
+      }),
       notes: notes.map((n) => ({
         id: n.id,
         title: n.title,
@@ -1489,20 +1524,42 @@ export default function App() {
       const row = snap.peers.find((p) => p.deviceId === activePeerId);
       if (row) row.rttMs = activeRttMs;
     }
+    if (activePeerId && activeBattery) {
+      const row = snap.peers.find((p) => p.deviceId === activePeerId);
+      if (row) {
+        row.batteryPercent = activeBattery.batteryPercent;
+        row.charging = activeBattery.charging;
+      }
+    }
     void invoke("control_publish_snapshot", { snap }).catch((err) =>
       log(`control snapshot: ${String(err)}`),
     );
+
+    const activeName =
+      peers.find((p) => p.deviceId === activePeerId)?.name ?? "peer";
+    const battPart = activeBattery
+      ? ` · ${activeBattery.batteryPercent}%${activeBattery.charging ? " ⚡" : ""}`
+      : "";
+    const tooltip = peerReachable
+      ? `involvex Sync · ${activeName}${battPart}`
+      : "involvex Sync";
+    void invoke("set_tray_tooltip", { tooltip }).catch(() => {
+      /* tray may not be ready yet */
+    });
   }, [
     peers,
     activePeerId,
     activePeerPath,
     activeRttMs,
+    activeBattery,
+    deviceStatusEpoch,
     notes,
     history,
     live,
     lan?.status.peerConnected,
     relays,
     relayStatus,
+    peerReachable,
     log,
   ]);
 
@@ -3131,6 +3188,14 @@ export default function App() {
             ) : activePeerPath === "relay" ? (
               <span className="pill live">via relay</span>
             ) : null}
+            {activeBattery ? (
+              <span
+                className={`pill ${activeBattery.batteryPercent <= 20 && !activeBattery.charging ? "warn" : "live"}`}
+              >
+                {activeBattery.batteryPercent}%
+                {activeBattery.charging ? " charging" : ""}
+              </span>
+            ) : null}
           </div>
         </header>
 
@@ -3226,6 +3291,14 @@ export default function App() {
                   <ul className="peer-list">
                     {peers.map((p) => {
                       const isActive = p.deviceId === activePeerId;
+                      const batt = sessionRef.current?.deviceStatusFor(
+                        p.deviceId,
+                      );
+                      const connected =
+                        sessionRef.current?.connIdFor(p.deviceId) !==
+                          undefined ||
+                        (live && isActive) ||
+                        Boolean(relays.get(p.deviceId)?.isReady);
                       return (
                         <li
                           key={p.deviceId}
@@ -3238,9 +3311,12 @@ export default function App() {
                             ) : null}
                             <p className="mono small">{p.deviceId}</p>
                             <p className="muted small">
-                              {live && isActive
+                              {connected
                                 ? "Connected"
                                 : "Offline — Connect on this device"}
+                              {batt
+                                ? ` · ${batt.batteryPercent}%${batt.charging ? " charging" : ""}`
+                                : ""}
                             </p>
                           </div>
                           <div className="row">

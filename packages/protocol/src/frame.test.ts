@@ -4,6 +4,7 @@ import {
   clipboardHistoryDeleteBody,
   clipboardHistoryUpsertBody,
   decryptFrame,
+  deviceStatusBody,
   encryptFrame,
   fileOfferBody,
   fileTransferBody,
@@ -11,7 +12,12 @@ import {
   serializeFrame,
   shareUrlBody,
 } from "./frame";
-import { MAX_CLIPBOARD_HISTORY_TEXT_CHARS } from "./types";
+import {
+  DEVICE_STATUS_MAX_AGE_MS,
+  MAX_CLIPBOARD_HISTORY_TEXT_CHARS,
+  clampBatteryPercent,
+  isFreshDeviceStatus,
+} from "./types";
 import { ChunkAssembler } from "./transfer";
 import {
   buildPairAccept,
@@ -263,5 +269,57 @@ describe("clipboard history payloads", () => {
       x25519PublicKey: stranger.x25519.publicKey,
     });
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("device_status payloads", () => {
+  test("clampBatteryPercent rounds and rejects unknown", () => {
+    expect(clampBatteryPercent(72.4)).toBe(72);
+    expect(clampBatteryPercent(72.6)).toBe(73);
+    expect(clampBatteryPercent(0)).toBe(0);
+    expect(clampBatteryPercent(100)).toBe(100);
+    expect(clampBatteryPercent(150)).toBe(100);
+    expect(clampBatteryPercent(-1)).toBeNull();
+    expect(clampBatteryPercent(Number.NaN)).toBeNull();
+  });
+
+  test("isFreshDeviceStatus respects max age", () => {
+    const now = 1_000_000;
+    expect(isFreshDeviceStatus(now, now)).toBe(true);
+    expect(isFreshDeviceStatus(now - DEVICE_STATUS_MAX_AGE_MS, now)).toBe(true);
+    expect(isFreshDeviceStatus(now - DEVICE_STATUS_MAX_AGE_MS - 1, now)).toBe(
+      false,
+    );
+    expect(isFreshDeviceStatus(now + 30_000, now)).toBe(true);
+    expect(isFreshDeviceStatus(now + 120_000, now)).toBe(false);
+    expect(isFreshDeviceStatus(Number.NaN, now)).toBe(false);
+  });
+
+  test("deviceStatusBody clamps percent and rejects bad ts", () => {
+    const body = deviceStatusBody("phone", {
+      batteryPercent: 76.2,
+      charging: true,
+      ts: 123,
+    });
+    expect(body?.payload).toEqual({
+      type: "device_status",
+      batteryPercent: 76,
+      charging: true,
+      ts: 123,
+    });
+    expect(
+      deviceStatusBody("phone", {
+        batteryPercent: -1,
+        charging: false,
+        ts: 1,
+      }),
+    ).toBeNull();
+    expect(
+      deviceStatusBody("phone", {
+        batteryPercent: 50,
+        charging: false,
+        ts: Number.NaN,
+      }),
+    ).toBeNull();
   });
 });

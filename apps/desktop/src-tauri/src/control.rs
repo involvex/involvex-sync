@@ -34,6 +34,10 @@ pub struct ControlPeer {
     pub connected: bool,
     #[serde(default)]
     pub rtt_ms: Option<u32>,
+    #[serde(default)]
+    pub battery_percent: Option<u8>,
+    #[serde(default)]
+    pub charging: Option<bool>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -65,6 +69,10 @@ struct StatusBody {
     window_visible: bool,
     active_peer_id: Option<String>,
     active_peer_rtt_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active_peer_battery_percent: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active_peer_charging: Option<bool>,
     /// `"lan"` | `"relay"` when the active peer is reachable.
     active_peer_path: Option<String>,
     peer_count: usize,
@@ -142,13 +150,15 @@ async fn handle(
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
             let snap_guard = snap.lock();
-            let active_peer_rtt_ms = snap_guard.active_peer_id.as_ref().and_then(|id| {
+            let active_peer = snap_guard.active_peer_id.as_ref().and_then(|id| {
                 snap_guard
                     .peers
                     .iter()
                     .find(|p| &p.device_id == id)
-                    .and_then(|p| p.rtt_ms)
             });
+            let active_peer_rtt_ms = active_peer.and_then(|p| p.rtt_ms);
+            let active_peer_battery_percent = active_peer.and_then(|p| p.battery_percent);
+            let active_peer_charging = active_peer.and_then(|p| p.charging);
             let body = StatusBody {
                 ok: true,
                 control: true,
@@ -163,6 +173,8 @@ async fn handle(
                 window_visible: visible,
                 active_peer_id: snap_guard.active_peer_id.clone(),
                 active_peer_rtt_ms,
+                active_peer_battery_percent,
+                active_peer_charging,
                 active_peer_path: snap_guard.active_peer_path.clone(),
                 peer_count: snap_guard.peers.len(),
             };

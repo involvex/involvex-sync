@@ -44,7 +44,8 @@ export type MessageType =
   | "secret_delete"
   | "vault_key_share"
   | "clipboard_history_upsert"
-  | "clipboard_history_delete";
+  | "clipboard_history_delete"
+  | "device_status";
 
 /** Max decoded file size for legacy single-shot base64 transfer (2 MiB). */
 export const MAX_FILE_TRANSFER_BYTES = 2 * 1024 * 1024;
@@ -343,6 +344,45 @@ export type ClipboardHistoryDeletePayload = {
   updatedAt: number;
 };
 
+/** Soft floor between outbound `device_status` frames per peer. */
+export const DEVICE_STATUS_MIN_INTERVAL_MS = 60_000;
+
+/** Drop queued/stale `device_status` older than this on receive. */
+export const DEVICE_STATUS_MAX_AGE_MS = 120_000;
+
+/**
+ * Phone → desktop battery telemetry. Text-only, relay-queue friendly.
+ * Optional SSID is intentionally omitted (needs location permission).
+ */
+export type DeviceStatusPayload = {
+  type: "device_status";
+  /** Integer 0–100. */
+  batteryPercent: number;
+  charging: boolean;
+  /** Sender wall clock (ms); receiver drops stale samples. */
+  ts: number;
+};
+
+/**
+ * Clamp a battery reading to an integer percent 0–100.
+ * Returns null when the value is missing or not finite (e.g. expo `-1`).
+ */
+export function clampBatteryPercent(value: number): number | null {
+  if (!Number.isFinite(value) || value < 0) return null;
+  return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+/** True when `ts` is finite and within {@link DEVICE_STATUS_MAX_AGE_MS} of `now`. */
+export function isFreshDeviceStatus(
+  ts: number,
+  now: number = Date.now(),
+): boolean {
+  if (!Number.isFinite(ts)) return false;
+  const age = now - ts;
+  // Allow a little clock skew ahead of the receiver.
+  return age <= DEVICE_STATUS_MAX_AGE_MS && age >= -60_000;
+}
+
 export type MessagePayload =
   | ShareUrlPayload
   | ClipboardUpdatePayload
@@ -371,7 +411,8 @@ export type MessagePayload =
   | SecretDeletePayload
   | VaultKeySharePayload
   | ClipboardHistoryUpsertPayload
-  | ClipboardHistoryDeletePayload;
+  | ClipboardHistoryDeletePayload
+  | DeviceStatusPayload;
 
 /** Cleartext body sealed inside the encrypted frame. */
 export type MessageBody = {

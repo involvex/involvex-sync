@@ -25,6 +25,7 @@ export {
   clipboardHistoryUpsertBody,
   clipboardUpdateBody,
   createMessageBody,
+  deviceStatusBody,
   decryptFrame,
   encryptFrame,
   fileAbortBody,
@@ -70,6 +71,8 @@ export {
 } from "./pairing";
 export {
   DEFAULT_PORT,
+  DEVICE_STATUS_MAX_AGE_MS,
+  DEVICE_STATUS_MIN_INTERVAL_MS,
   FILE_CHUNK_BYTES,
   KEYBOARD_KEY_IDS,
   MAX_CHUNKED_FILE_BYTES,
@@ -88,6 +91,8 @@ export {
   MAX_SECRET_VALUE_CHARS,
   PREFERRED_CLIPBOARD_IMAGE_BYTES,
   PROTOCOL_VERSION,
+  clampBatteryPercent,
+  isFreshDeviceStatus,
   type AdbScreencapRequestPayload,
   type ScreenStreamPayload,
   type ClipboardHistoryDeletePayload,
@@ -95,6 +100,7 @@ export {
   type ClipboardUpdatePayload,
   type DeviceIdentity,
   type DeviceKeys,
+  type DeviceStatusPayload,
   type DeviceType,
   type FileAbortPayload,
   type FileChunkPayload,

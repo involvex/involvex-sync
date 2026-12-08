@@ -20,7 +20,7 @@
     },
     "apps/desktop": {
       "name": "@involvex/desktop",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "dependencies": {
         "@involvex/protocol": "workspace:*",
         "@tauri-apps/api": "^2.13.0",
@@ -53,6 +53,7 @@
         "@ungap/structured-clone": "^1.4.0",
         "expo": "~58.1.1",
         "expo-auth-session": "~58.0.20",
+        "expo-battery": "~58.0.4",
         "expo-camera": "~58.0.14",
         "expo-clipboard": "~58.0.4",
         "expo-constants": "~58.0.16",
@@ -866,6 +867,8 @@
     "expo-asset": ["expo-asset@58.0.21", "", { "dependencies": { "@expo/image-utils": "^0.12.7", "expo-constants": "~58.0.16" }, "peerDependencies": { "expo": "*", "react": "*", "react-native": "*" } }, "sha512-qaJmuTtswggXdBQfiUdpxrVGM7l+tH8iEDHwVDMuxyCF/kAau8sUGVuWrDKYNW4yAx7Z8ncgsT8s27pXjRH5GA=="],
 
     "expo-auth-session": ["expo-auth-session@58.0.20", "", { "dependencies": { "expo-application": "~58.1.2", "expo-constants": "~58.0.16", "expo-crypto": "~58.0.9", "expo-linking": "~58.0.17", "expo-web-browser": "~58.1.0", "invariant": "^2.2.4" }, "peerDependencies": { "react": "*", "react-native": "*" } }, "sha512-aJFAXKyZY4fRlnUbslkK5Nwo1pbKIHzFSLUBUlzH0MyvxeSqBBc2URDfvsbZbbJmroLdEAHsKnMoXa0wbYffKA=="],
+
+    "expo-battery": ["expo-battery@58.0.4", "", { "peerDependencies": { "expo": "*", "react": "*" } }, "sha512-yX5n2pAUxY95wfL1CU20E5ZDoIA8P8qV1vMf6yZ6e31gMAUEBSpSbnjKJiA5hflIhWg2V3NsnrDSQGXXXJS43Q=="],
 
     "expo-camera": ["expo-camera@58.0.14", "", { "dependencies": { "barcode-detector": "^3.0.0" }, "peerDependencies": { "expo": "*", "react": "*", "react-native": "*", "react-native-web": "*" }, "optionalPeers": ["react-native-web"] }, "sha512-yEiMuJ2d7A+EqsP8rlGIvgaUzdk/rW9CXR6R7WKqludxU3H+JcSUbPC3ldr3ZpmaYlgXP3x+oOO9BfQy7yKK2A=="],
 

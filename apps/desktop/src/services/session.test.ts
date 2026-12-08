@@ -114,7 +114,14 @@ async function identifyOn(
 }
 
 /** Minimal capture of what the session was asked to do. */
-function harness() {
+function harness(
+  extras?: Partial<{
+    onDeviceStatus: (
+      deviceId: string,
+      status: { batteryPercent: number; charging: boolean; ts: number },
+    ) => void;
+  }>,
+) {
   const logs: string[] = [];
   const clips: Array<{ text: string; from: string }> = [];
   const desk = generateDeviceKeys();
@@ -124,6 +131,9 @@ function harness() {
       clips.push({ text, from });
     },
     onLog: (line) => logs.push(line),
+    ...(extras?.onDeviceStatus
+      ? { onDeviceStatus: extras.onDeviceStatus }
+      : {}),
   });
   return { session, logs, clips, desk };
 }
@@ -190,6 +200,77 @@ describe("SyncSession peer routing", () => {
     expect(typeof rtt).toBe("number");
     expect(rtt ?? 0).toBeGreaterThanOrEqual(0);
     expect(rtt ?? 0).toBeLessThan(5_000);
+  });
+
+  test("stores fresh device_status and drops stale", async () => {
+    const readings: Array<{
+      deviceId: string;
+      batteryPercent: number;
+      charging: boolean;
+    }> = [];
+    const { session, desk } = harness({
+      onDeviceStatus: (deviceId, status) => {
+        readings.push({
+          deviceId,
+          batteryPercent: status.batteryPercent,
+          charging: status.charging,
+        });
+      },
+    });
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone")]);
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "batt-1",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "device_status" as const,
+              batteryPercent: 64,
+              charging: true,
+              ts: Date.now(),
+            },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    const stored = session.deviceStatusFor(a.deviceId);
+    expect(stored?.batteryPercent).toBe(64);
+    expect(stored?.charging).toBe(true);
+    expect(typeof stored?.ts).toBe("number");
+    expect(readings).toEqual([
+      { deviceId: a.deviceId, batteryPercent: 64, charging: true },
+    ]);
+
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "batt-stale",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "device_status" as const,
+              batteryPercent: 10,
+              charging: false,
+              ts: Date.now() - 180_000,
+            },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(session.deviceStatusFor(a.deviceId)?.batteryPercent).toBe(64);
+    expect(readings).toHaveLength(1);
   });
 
   test("seals outbound frames for the active peer only", async () => {
