@@ -52,14 +52,6 @@ _isync() {
       COMPREPLY=( $(compgen -W "open" -- "$cur") )
       return
       ;;
-    clipboard)
-      if [[ "$prev" == "history" || "$prev" == "--query" ]]; then
-        COMPREPLY=( $(compgen -W "--query" -- "$cur") )
-        return
-      fi
-      COMPREPLY=( $(compgen -W "get set push history resend --query" -- "$cur") )
-      return
-      ;;
   esac
 }
 
