@@ -563,6 +563,48 @@ describe("SyncSession peer routing", () => {
     expect(session.connIdFor(a.deviceId)).toBe(11);
   });
 
+  test("SAS accept waits for pair-confirm on the same socket", async () => {
+    const confirms: string[] = [];
+    const a = generateDeviceKeys();
+    const request = {
+      v: 1 as const,
+      kind: "involvex-sync-pair-request" as const,
+      device: {
+        deviceId: a.deviceId,
+        name: "Phone",
+        type: "android" as const,
+        ed25519PublicKey: a.ed25519.publicKey,
+        x25519PublicKey: a.x25519.publicKey,
+      },
+    };
+    const desk = generateDeviceKeys();
+    const s = new SyncSession(stored(desk, "Desk"), {
+      onShareUrl: () => {},
+      onClipboard: () => {},
+      onLog: () => {},
+      onPairConfirm: (c) => {
+        confirms.push(c.deviceId);
+      },
+    });
+    await s.handleIncomingRaw(JSON.stringify(request), 22);
+    sent.length = 0;
+    await s.acceptPair(request, "192.168.1.2", 17391, { awaitConfirm: true });
+    expect(
+      sent.some((m) => m.message.includes("involvex-sync-pair-accept")),
+    ).toBe(true);
+    expect(sent.every((m) => m.connId === 22)).toBe(true);
+    sent.length = 0;
+    await s.handleIncomingRaw(
+      JSON.stringify({
+        v: 1,
+        kind: "involvex-sync-pair-confirm",
+        deviceId: a.deviceId,
+      }),
+      22,
+    );
+    expect(confirms).toEqual([a.deviceId]);
+  });
+
   test("decrypts inbound frames from any known peer, not just the active one", async () => {
     const { session, clips, logs, desk } = harness();
     const a = generateDeviceKeys();

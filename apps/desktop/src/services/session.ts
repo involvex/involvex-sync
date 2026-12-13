@@ -8,6 +8,7 @@ import {
   type MessageBody,
   type NoteDeletePayload,
   type NoteUpsertPayload,
+  type PairConfirmPayload,
   type PairRequestPayload,
   type PeerPublicKeys,
   type RemoteShell,
@@ -126,6 +127,8 @@ export type SessionHandlers = {
     mode?: "ime" | "a11y" | "none",
   ) => void | Promise<void>;
   onPairRequest?: (request: PairRequestPayload) => void | Promise<void>;
+  /** Phone confirmed the shared SAS; safe to pin keys. */
+  onPairConfirm?: (confirm: PairConfirmPayload) => void | Promise<void>;
   onNoteUpsert?: (
     note: NoteUpsertPayload,
     from: string,
@@ -243,6 +246,14 @@ export class SyncSession {
     request: PairRequestPayload;
     connId?: number;
   }> = [];
+  /**
+   * Accepted SAS pairings waiting for the phone's `pair-confirm` before
+   * keys are pinned. Same conn tagging as `pendingPairs`.
+   */
+  private awaitingConfirm: Array<{
+    request: PairRequestPayload;
+    connId?: number;
+  }> = [];
   /** Per-peer relay senders (one Cloudflare room each). */
   private relaySendByPeer = new Map<string, (raw: string) => void>();
   /**
@@ -350,6 +361,7 @@ export class SyncSession {
     this.activePeerId = null;
     this.peer = null;
     this.pendingPairs = [];
+    this.awaitingConfirm = [];
   }
 
   /** Socket id a device was last heard on, for targeted sends / cleanup. */
@@ -451,6 +463,26 @@ export class SyncSession {
           this.connByDevice.set(deviceId, connId);
         }
         await this.handlers.onPairRequest?.(handshake);
+        return;
+      }
+      if (handshake.kind === "involvex-sync-pair-confirm") {
+        const deviceId = handshake.deviceId;
+        const waiting = this.awaitingConfirm.find(
+          (p) => p.request.device.deviceId === deviceId,
+        );
+        if (!waiting) {
+          this.handlers.onLog(
+            `drop: pair-confirm from unknown pending ${deviceId}`,
+          );
+          return;
+        }
+        if (connId !== undefined) {
+          this.connByDevice.set(deviceId, connId);
+        }
+        this.awaitingConfirm = this.awaitingConfirm.filter(
+          (p) => p.request.device.deviceId !== deviceId,
+        );
+        await this.handlers.onPairConfirm?.(handshake);
         return;
       }
       return;
@@ -568,10 +600,17 @@ export class SyncSession {
     }
   }
 
+  /**
+   * Send pair-accept on the request's socket.
+   * When `awaitConfirm` is true (new SAS pairing), keep the request queued
+   * until `pair-confirm` arrives — do not pin keys yet.
+   * Reconnect with unchanged keys uses `awaitConfirm: false`.
+   */
   async acceptPair(
     request: PairRequestPayload,
     host?: string,
     port?: number,
+    opts?: { awaitConfirm?: boolean },
   ): Promise<void> {
     const accept = buildPairAccept(
       this.local,
@@ -580,23 +619,39 @@ export class SyncSession {
       host,
       port,
     );
+    const deviceId = request.device.deviceId;
     const pending = this.pendingPairs.find(
-      (p) => p.request.device.deviceId === request.device.deviceId,
+      (p) => p.request.device.deviceId === deviceId,
     );
     await this.sendRaw(JSON.stringify(accept), pending?.connId);
     this.pendingPairs = this.pendingPairs.filter(
-      (p) => p.request.device.deviceId !== request.device.deviceId,
+      (p) => p.request.device.deviceId !== deviceId,
     );
+    if (opts?.awaitConfirm) {
+      const existing = this.awaitingConfirm.find(
+        (p) => p.request.device.deviceId === deviceId,
+      );
+      if (!existing) {
+        this.awaitingConfirm.push({
+          request,
+          connId: pending?.connId,
+        });
+      }
+    } else {
+      this.awaitingConfirm = this.awaitingConfirm.filter(
+        (p) => p.request.device.deviceId !== deviceId,
+      );
+    }
   }
 
   async rejectPair(
     request: PairRequestPayload,
     reason?: string,
   ): Promise<void> {
-    const pending = this.pendingPairs.find(
-      (p) => p.request.device.deviceId === request.device.deviceId,
-    );
     const deviceId = request.device.deviceId;
+    const pending =
+      this.pendingPairs.find((p) => p.request.device.deviceId === deviceId) ??
+      this.awaitingConfirm.find((p) => p.request.device.deviceId === deviceId);
     const reject = buildPairReject(deviceId, reason);
     try {
       await this.sendRaw(JSON.stringify(reject), pending?.connId);
@@ -604,7 +659,17 @@ export class SyncSession {
       /* peer may already be gone */
     }
     this.pendingPairs = this.pendingPairs.filter(
-      (p) => p.request.device.deviceId !== request.device.deviceId,
+      (p) => p.request.device.deviceId !== deviceId,
+    );
+    this.awaitingConfirm = this.awaitingConfirm.filter(
+      (p) => p.request.device.deviceId !== deviceId,
+    );
+  }
+
+  /** Drop a pending SAS accept without sending reject (timeout / cancel). */
+  clearAwaitingConfirm(deviceId: string): void {
+    this.awaitingConfirm = this.awaitingConfirm.filter(
+      (p) => p.request.device.deviceId !== deviceId,
     );
   }
 

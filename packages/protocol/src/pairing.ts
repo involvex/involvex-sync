@@ -1,6 +1,9 @@
+import { sha256 } from "@noble/hashes/sha2.js";
 import { fingerprint } from "./crypto";
 import type { DeviceIdentity, DeviceKeys, DeviceType } from "./types";
 import { PROTOCOL_VERSION } from "./types";
+
+const utf8 = new TextEncoder();
 
 export type PairingPayload = {
   v: typeof PROTOCOL_VERSION;
@@ -33,8 +36,18 @@ export type PairRejectPayload = {
   reason?: string;
 };
 
+/** Phone → desktop after both users confirm the shared SAS. */
+export type PairConfirmPayload = {
+  v: typeof PROTOCOL_VERSION;
+  kind: "involvex-sync-pair-confirm";
+  deviceId: string;
+};
+
 export type PairHandshake =
-  PairRequestPayload | PairAcceptPayload | PairRejectPayload;
+  | PairRequestPayload
+  | PairAcceptPayload
+  | PairRejectPayload
+  | PairConfirmPayload;
 
 export function buildPairingPayload(
   keys: DeviceKeys,
@@ -110,6 +123,37 @@ export function buildPairReject(
   };
 }
 
+export function buildPairConfirm(deviceId: string): PairConfirmPayload {
+  return {
+    v: PROTOCOL_VERSION,
+    kind: "involvex-sync-pair-confirm",
+    deviceId,
+  };
+}
+
+/**
+ * Short authentication string for live LAN pairing.
+ * Order-independent over both Ed25519 public keys so a MITM key swap
+ * changes the code both screens show.
+ */
+export function pairingSas(
+  ed25519PublicKeyA: string,
+  ed25519PublicKeyB: string,
+): string {
+  const a = ed25519PublicKeyA.toLowerCase();
+  const b = ed25519PublicKeyB.toLowerCase();
+  const [lo, hi] = a < b ? [a, b] : [b, a];
+  const digest = sha256(utf8.encode(`${lo}|${hi}`));
+  // First 4 bytes as big-endian uint32 → 6 decimal digits.
+  const n =
+    ((digest[0]! << 24) |
+      (digest[1]! << 16) |
+      (digest[2]! << 8) |
+      digest[3]!) >>>
+    0;
+  return String(n % 1_000_000).padStart(6, "0");
+}
+
 export function pairingQrText(payload: PairingPayload): string {
   return JSON.stringify(payload);
 }
@@ -151,8 +195,14 @@ export function parsePairHandshake(raw: string): PairHandshake | null {
       case "involvex-sync-pair-reject":
         if (typeof parsed.deviceId !== "string") return null;
         return parsed;
-      default:
+      case "involvex-sync-pair-confirm":
+        if (typeof parsed.deviceId !== "string") return null;
+        return parsed;
+      default: {
+        const _exhaustive: never = parsed;
+        void _exhaustive;
         return null;
+      }
     }
   } catch {
     return null;

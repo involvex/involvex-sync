@@ -19,6 +19,7 @@ import {
   ChunkAssembler,
   assertClipboardImageSize,
   assertSendableSize,
+  buildPairConfirm,
   buildPairRequest,
   buildRelayHello,
   bytesToHex,
@@ -770,13 +771,35 @@ export class MobileSession {
     this.teardownPairingSocket();
   }
 
+  /**
+   * After the user confirms the shared SAS, send pair-confirm on the
+   * pairing socket, then tear it down so the real peer socket can open.
+   */
+  confirmPair(): void {
+    const ws = this.pairingSocket;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      throw new Error("pairing socket not open");
+    }
+    const confirm = buildPairConfirm(this.local.deviceId);
+    ws.send(JSON.stringify(confirm));
+    this.handlers.onLog("pair confirm sent");
+    this.pairingMode = false;
+    this.teardownPairingSocket();
+  }
+
+  /** Abort a SAS pairing without confirming (codes differ / cancel). */
+  cancelPairingSocket(): void {
+    this.pairingMode = false;
+    this.teardownPairingSocket();
+  }
+
   async handleIncomingRaw(raw: string, fromPeerId?: string): Promise<void> {
     const handshake = parsePairHandshake(raw);
     if (handshake) {
       if (handshake.kind === "involvex-sync-pair-accept") {
+        // Keep the pairing socket open until the user confirms the SAS and
+        // we send pair-confirm; onPairAccept must not savePeer yet.
         this.pairingMode = false;
-        // Drop the one-off pairing socket; onPairAccept opens the real peer socket.
-        this.teardownPairingSocket();
         await this.handlers.onPairAccept?.(handshake);
         return;
       }

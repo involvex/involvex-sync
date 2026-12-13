@@ -153,13 +153,12 @@ Plan.md phase 10 wanted SSH-over-WebSocket. Add `terminal_open` /
 separately from one-shot `remote_command` and never traverse the relay by
 default.
 
-### C3. Pairing with a short authentication string (SAS) — **M**
+### C3. Pairing with a short authentication string (SAS) — **M** — done
 
-Plan.md phase 2 wanted a `123456` confirmation on both screens. Display a
-6-digit code derived from the exchanged public keys and require a tap on both
-devices before keys are pinned. This closes the last MITM gap in QR/paste
-pairing. **Files:** `packages/protocol/src/pairing.ts`, desktop Connection tab,
-mobile Connection screen, docs/protocol.md.
+Live LAN pairing shows a shared 6-digit `pairingSas` on both screens; keys pin
+only after desktop **Codes match** → `pair-accept` and phone **Codes match** →
+`pair-confirm`. Reconnect with unchanged keys skips SAS. Paste/QR JSON stays
+in-person trust of the payload.
 
 ### C4. Resumable transfers, bandwidth caps and scheduling — **M/L**
 
