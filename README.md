@@ -187,7 +187,7 @@ dev client after pulling cleartext / camera plugin changes.
 ```bash
 bun run relay:dev
 # deploy: bun run relay:deploy
-# custom domain: sync.involvex.workers.dev
+# workers.dev: involvex-sync.involvex.workers.dev
 ```
 
 The worker never decrypts. Free-plan limits apply (hibernation WebSockets,

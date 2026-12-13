@@ -123,7 +123,7 @@
       "expo-web-browser"
     ],
     "extra": {
-      "relayUrl": "wss://sync.involvex.workers.dev/ws",
+      "relayUrl": "wss://involvex-sync.involvex.workers.dev/ws",
       "termuxPackage": "com.involvex.termux_app",
       "oauth": {
         "webGoogleClientId": "699308700646-ea3b97d997jn7g74h0jd296e75qkv7pa.apps.googleusercontent.com",

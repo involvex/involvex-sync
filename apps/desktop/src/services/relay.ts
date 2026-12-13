@@ -6,7 +6,7 @@ import {
   parseRelayError,
 } from "@involvex/protocol";
 
-const DEFAULT_RELAY = "wss://sync.involvex.workers.dev/ws";
+const DEFAULT_RELAY = "wss://involvex-sync.involvex.workers.dev/ws";
 const RECONNECT_BASE_MS = 2_500;
 /** Soft cap while still probing frequently. */
 const RECONNECT_MAX_MS = 60_000;

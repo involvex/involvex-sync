@@ -127,7 +127,7 @@ export function ConnectionScreen() {
           </View>
         ) : (
           <Text style={styles.muted}>
-            Relay · wss://sync.involvex.workers.dev
+            Relay · wss://involvex-sync.involvex.workers.dev
           </Text>
         )}
         <View style={styles.row}>

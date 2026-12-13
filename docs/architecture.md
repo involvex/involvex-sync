@@ -38,7 +38,7 @@
 
 1. **LAN** — phone dials `ws://<desktop-ip>:17391` (preferred at home).
 2. **MyFritz** — same encrypted frames to a forwarded host/port (optional).
-3. **Cloudflare relay** — both sides dial `wss://sync.involvex.workers.dev/ws` when away.
+3. **Cloudflare relay** — both sides dial `wss://involvex-sync.involvex.workers.dev/ws` when away.
 
 ## Auto clipboard sync
 

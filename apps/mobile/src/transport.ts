@@ -13,7 +13,7 @@ export type TransportConfig = {
 
 const defaultRelay =
   (Constants.expoConfig?.extra as { relayUrl?: string } | undefined)
-    ?.relayUrl ?? "wss://sync.involvex.workers.dev/ws";
+    ?.relayUrl ?? "wss://involvex-sync.involvex.workers.dev/ws";
 
 export function defaultTransport(host = ""): TransportConfig {
   return {

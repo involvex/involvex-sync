@@ -10,7 +10,7 @@ End-to-end encrypted link, clipboard, file, and command sharing between **Androi
 | [`apps/desktop`](apps/desktop)                                 | Tauri 2 tray app (Windows) — LAN WebSocket listener, UI, loopback control API         |
 | [`apps/mobile`](apps/mobile)                                   | Expo development build (Android) — share intent, notifications, IME/a11y integrations |
 | [`apps/cli`](apps/cli)                                         | `isync` CLI — talks to the running desktop app over loopback                          |
-| [`workers/relay`](workers/relay)                               | Hibernating Durable Object ciphertext mailbox (`sync.involvex.workers.dev`)           |
+| [`workers/relay`](workers/relay)                               | Hibernating Durable Object ciphertext mailbox (`involvex-sync.involvex.workers.dev`)  |
 | [`workers/oauth-token-exchange`](workers/oauth-token-exchange) | OAuth redirect bridge + token exchange (`involvex-sync-oauth`)                        |
 | [`docs/architecture.md`](docs/architecture.md)                 | Architecture, trust model, transport, platform constraints                            |
 | [`docs/protocol.md`](docs/protocol.md)                         | Wire protocol, payload types, signing, URL allowlist                                  |
