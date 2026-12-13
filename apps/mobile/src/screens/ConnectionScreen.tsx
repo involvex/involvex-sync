@@ -26,6 +26,9 @@ export function ConnectionScreen() {
     disconnect,
     pairingBusy,
     pairingPhase,
+    pairingSasCode,
+    confirmSasPairing,
+    rejectSasPairing,
     cancelPairing,
     nearby,
     peer,
@@ -144,15 +147,42 @@ export function ConnectionScreen() {
 
       {pairingBusy ? (
         <View style={[styles.card, styles.pairWait]}>
-          <Text style={styles.h2}>Waiting for PC to accept…</Text>
-          <Text style={styles.muted}>
-            {pairingPhase === "waiting"
-              ? "Request sent — Accept on the desktop banner."
-              : "Connecting to the PC over LAN…"}
-          </Text>
-          <Pressable style={styles.btnGhost} onPress={cancelPairing}>
-            <Text style={styles.btnText}>Cancel</Text>
-          </Pressable>
+          {pairingPhase === "confirm" ? (
+            <>
+              <Text style={styles.h2}>Confirm pairing code</Text>
+              <Text style={styles.mono}>{pairingSasCode || "······"}</Text>
+              <Text style={styles.muted}>
+                Check that the PC shows the same code, then confirm on both
+                devices.
+              </Text>
+              <View style={styles.row}>
+                <Pressable
+                  style={[styles.btn, styles.btnFlex]}
+                  onPress={() => void confirmSasPairing()}
+                >
+                  <Text style={styles.btnText}>Codes match</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.btnGhost, styles.btnFlex]}
+                  onPress={rejectSasPairing}
+                >
+                  <Text style={styles.btnText}>Codes differ</Text>
+                </Pressable>
+              </View>
+            </>
+          ) : (
+            <>
+              <Text style={styles.h2}>Waiting for PC to accept…</Text>
+              <Text style={styles.muted}>
+                {pairingPhase === "waiting"
+                  ? "Request sent — confirm the code on the desktop banner."
+                  : "Connecting to the PC over LAN…"}
+              </Text>
+              <Pressable style={styles.btnGhost} onPress={cancelPairing}>
+                <Text style={styles.btnText}>Cancel</Text>
+              </Pressable>
+            </>
+          )}
         </View>
       ) : null}
 

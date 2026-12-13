@@ -21,10 +21,12 @@ import {
 import { ChunkAssembler } from "./transfer";
 import {
   buildPairAccept,
+  buildPairConfirm,
   buildPairReject,
   buildPairRequest,
   buildPairingPayload,
   pairingQrText,
+  pairingSas,
   parsePairHandshake,
   parsePairingQr,
 } from "./pairing";
@@ -177,7 +179,7 @@ describe("pairing qr", () => {
 });
 
 describe("pair handshake", () => {
-  test("request / accept / reject parse", () => {
+  test("request / accept / reject / confirm parse", () => {
     const keys = generateDeviceKeys();
     const req = buildPairRequest(keys, "Pixel", "android");
     expect(parsePairHandshake(JSON.stringify(req))?.kind).toBe(
@@ -193,6 +195,28 @@ describe("pair handshake", () => {
     expect(parsePairHandshake(JSON.stringify(rej))?.kind).toBe(
       "involvex-sync-pair-reject",
     );
+    const conf = buildPairConfirm(keys.deviceId);
+    expect(parsePairHandshake(JSON.stringify(conf))?.kind).toBe(
+      "involvex-sync-pair-confirm",
+    );
+  });
+});
+
+describe("pairing SAS", () => {
+  test("is order-independent and six digits", () => {
+    const a = generateDeviceKeys();
+    const b = generateDeviceKeys();
+    const sas = pairingSas(a.ed25519.publicKey, b.ed25519.publicKey);
+    expect(sas).toMatch(/^\d{6}$/);
+    expect(pairingSas(b.ed25519.publicKey, a.ed25519.publicKey)).toBe(sas);
+  });
+
+  test("changes when either key changes", () => {
+    const a = generateDeviceKeys();
+    const b = generateDeviceKeys();
+    const c = generateDeviceKeys();
+    const base = pairingSas(a.ed25519.publicKey, b.ed25519.publicKey);
+    expect(pairingSas(a.ed25519.publicKey, c.ed25519.publicKey)).not.toBe(base);
   });
 });
 

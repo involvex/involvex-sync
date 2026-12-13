@@ -12,18 +12,27 @@
 
 1. Devices generate Ed25519 + X25519 keypairs locally.
 2. Pairing exchanges public keys via QR / Nearby Pair / Scan PC QR / pasted JSON in the same room.
-3. Every frame is sealed (`X25519` + `XChaCha20-Poly1305`) and signed (`Ed25519`).
-4. The relay stores and forwards opaque frames only.
+3. Live LAN pairing (Nearby / pair-request) shows a shared 6-digit SAS derived from
+   both Ed25519 public keys; keys are pinned only after both sides confirm the code
+   matches. Reconnect with unchanged keys skips SAS. Paste/QR JSON remains an
+   in-person trust of the payload (no live code on the other device).
+4. Every frame is sealed (`X25519` + `XChaCha20-Poly1305`) and signed (`Ed25519`).
+5. The relay stores and forwards opaque frames only.
 
 ## Pairing UX
 
-1. Phone Nearby Pair opens `ws://` and sends `pair_request`. Desktop always OS-notifies
-   and calls `show_main_window` (even when tray-hidden). Accept/Reject stays pinned.
+1. Phone Nearby Pair opens `ws://` and sends `pair-request`. Desktop always OS-notifies
+   and calls `show_main_window` (even when tray-hidden). Both sides show the same
+   SAS; **Codes match** / **Codes differ** replace bare Accept/Reject. The desktop
+   sends `pair-accept` after its confirm; the phone sends `pair-confirm` after
+   its confirm; neither side calls `savePeer` before that.
 2. Desktop QR is the same JSON as Advanced paste; phone **Scan PC QR** uses `expo-camera`.
 3. Android allows cleartext for LAN (`usesCleartextTraffic`) so `ws://` works.
 4. Desktop frontend queues early `ws-message` events until the React session mounts.
 5. Send / Find / Sync Keyboard gate on live `peerConnected`, not only a stored peer.
 6. Relay is for away-from-home; it is not a substitute for LAN pair.
+7. Both apps must be on a build that understands `pair-confirm`; mixed old/new
+   installs can pin asymmetrically.
 
 ## Transport preference
 

@@ -8,7 +8,6 @@ _(empty — pick the next item from Later or suggestions.md)_
 
 ## Later
 
-- [ ] C3. Pairing with a short authentication string (SAS)
 - [ ] B2. "Speak on phone" (TTS) / B5. Interactive notification replies
 - [ ] C5. Clipboard rules / auto-actions
 - [ ] C1. Plugin / custom-command system
@@ -30,3 +29,4 @@ _(empty — pick the next item from Later or suggestions.md)_
 - [x] A5. Windows "Send to phone" context menu + drag-and-drop
 - [x] A6. Biometric/quick unlock for the secrets vault
 - [x] B1. Device status telemetry (battery, charging)
+- [x] C3. Pairing with a short authentication string (SAS)

@@ -7,7 +7,9 @@ import {
   fromBase64,
   looksLikeUrl,
   pairingQrText,
+  pairingSas,
   parsePairingQr,
+  type PairAcceptPayload,
 } from "@involvex/protocol";
 import { useCameraPermissions } from "expo-camera";
 import * as Clipboard from "expo-clipboard";
@@ -244,7 +246,11 @@ export type SessionContextValue = {
   setShowActivity: (v: boolean | ((p: boolean) => boolean)) => void;
   pendingFiles: PendingFile[];
   pairingBusy: boolean;
-  pairingPhase: "idle" | "connecting" | "waiting";
+  pairingPhase: "idle" | "connecting" | "waiting" | "confirm";
+  /** Shared 6-digit SAS while phase is confirm; empty otherwise. */
+  pairingSasCode: string;
+  confirmSasPairing: () => Promise<void>;
+  rejectSasPairing: () => void;
   scanOpen: boolean;
   setScanOpen: (v: boolean) => void;
   cameraPermission: ReturnType<typeof useCameraPermissions>[0];
@@ -382,8 +388,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   const [pairingBusy, setPairingBusy] = useState(false);
   const [pairingPhase, setPairingPhase] = useState<
-    "idle" | "connecting" | "waiting"
+    "idle" | "connecting" | "waiting" | "confirm"
   >("idle");
+  const [pendingSasAccept, setPendingSasAccept] =
+    useState<PairAcceptPayload | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
   const [scanLocked, setScanLocked] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -425,7 +433,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const appSettingsRef = useRef(appSettings);
   const findTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pairTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pairingPhaseRef = useRef<"idle" | "connecting" | "waiting">("idle");
+  const pairingPhaseRef = useRef<"idle" | "connecting" | "waiting" | "confirm">(
+    "idle",
+  );
+  const pendingSasAcceptRef = useRef<PairAcceptPayload | null>(null);
   /** Share intents arrive via event + getSharedText (mount/AppState); dedupe. */
   const shareInFlightRef = useRef<string | null>(null);
   /** Quick Settings tile payload waiting for the socket after a cold start. */
@@ -439,6 +450,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   });
 
   pairingPhaseRef.current = pairingPhase;
+  pendingSasAcceptRef.current = pendingSasAccept;
   appSettingsRef.current = appSettings;
 
   imeReceiveRef.current = imeReceive;
@@ -990,58 +1002,39 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       onRelayError: (error) => {
         log(`relay: ${error}`);
       },
-      onPairAccept: async (accept) => {
+      onPairAccept: (accept) => {
+        // Hold pin until the user confirms the shared SAS (pair-confirm).
         if (pairTimerRef.current) {
           clearTimeout(pairTimerRef.current);
           pairTimerRef.current = null;
         }
-        const next: StoredPeer = {
-          deviceId: accept.device.deviceId,
-          name: accept.device.name,
-          deviceType: accept.device.type,
-          ed25519PublicKey: accept.device.ed25519PublicKey,
-          x25519PublicKey: accept.device.x25519PublicKey,
-          host: accept.host,
-          port: accept.port,
-        };
-        await savePeer(next);
-        upsertPeer(next, true);
-        const nextHost = accept.host ?? host;
-        const nextPort = accept.port || DEFAULT_PORT;
-        if (accept.host) setHost(accept.host);
-        if (accept.port) setPort(String(accept.port));
-        void saveTransportPrefs({
-          mode: "lan",
-          host: nextHost,
-          port: nextPort,
-        });
-        const transport = {
-          ...defaultTransport(nextHost),
-          mode: "lan" as const,
-          host: nextHost,
-          port: nextPort,
-        };
-        const withoutDup = peersRef.current.filter(
-          (p) => p.deviceId !== next.deviceId,
+        setPendingSasAccept(accept);
+        setPairingBusy(true);
+        pairingPhaseRef.current = "confirm";
+        setPairingPhase("confirm");
+        setStatus("Confirm pairing code on both devices");
+        log(
+          `PC accepted — confirm SAS for ${accept.device.name} (${deviceFingerprint(accept.device)})`,
         );
-        s.setPeers([...withoutDup, next], (p) => ({
-          ...transport,
-          host: p.host ?? nextHost,
-          port: p.port ?? nextPort,
-        }));
-        s.setActivePeer(next.deviceId);
-        s.connectPeer(next.deviceId);
-        setPairingBusy(false);
-        setPairingPhase("idle");
-        log(`paired ${next.name} (${deviceFingerprint(accept.device)})`);
-        void startKeepalive("involvex Sync", `LAN ${transport.host}`);
-        setStatus(`Paired and connected · ${next.name}`);
+        pairTimerRef.current = setTimeout(() => {
+          setPairingBusy((busy) => {
+            if (!busy || pairingPhaseRef.current !== "confirm") return busy;
+            log("pair timed out — confirm the code on both devices?");
+            setStatus("pairing code confirm timed out");
+            setPendingSasAccept(null);
+            setPairingPhase("idle");
+            sessionRef.current?.cancelPairingSocket();
+            sessionRef.current?.disconnect();
+            return false;
+          });
+        }, 60_000);
       },
       onPairReject: (reason) => {
         if (pairTimerRef.current) {
           clearTimeout(pairTimerRef.current);
           pairTimerRef.current = null;
         }
+        setPendingSasAccept(null);
         setPairingBusy(false);
         setPairingPhase("idle");
         log(`pair rejected${reason ? `: ${reason}` : ""}`);
@@ -1078,7 +1071,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     log,
     openUrlViaNotification,
     pushHistory,
-    host,
     startFindPhone,
     pushKeyboardStatus,
   ]);
@@ -1390,8 +1382,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   function cancelPairing(): void {
     clearPairTimer();
+    setPendingSasAccept(null);
     setPairingBusy(false);
     setPairingPhase("idle");
+    sessionRef.current?.cancelPairingSocket();
     session?.disconnect();
     void stopKeepalive();
     setStatus("idle");
@@ -1401,12 +1395,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   function startPairTimeout(): void {
     clearPairTimer();
+    const ms = pairingPhaseRef.current === "confirm" ? 60_000 : 30_000;
     pairTimerRef.current = setTimeout(() => {
       setPairingBusy((busy) => {
         if (!busy) return busy;
         const phase = pairingPhaseRef.current;
-        if (phase === "waiting") {
-          log("pair timed out — request reached PC; Accept on the desktop?");
+        if (phase === "confirm") {
+          log("pair timed out — confirm the code on both devices?");
+          setStatus("pairing code confirm timed out");
+        } else if (phase === "waiting") {
+          log("pair timed out — request reached PC; confirm the code on PC?");
           setStatus("waiting for PC accept timed out");
         } else {
           log(
@@ -1414,11 +1412,85 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           );
           setStatus("could not reach PC");
         }
+        setPendingSasAccept(null);
         setPairingPhase("idle");
+        sessionRef.current?.cancelPairingSocket();
         sessionRef.current?.disconnect();
         return false;
       });
-    }, 30_000);
+    }, ms);
+  }
+
+  async function confirmSasPairing(): Promise<void> {
+    const accept = pendingSasAcceptRef.current;
+    const s = sessionRef.current;
+    if (!accept || !s) return;
+    clearPairTimer();
+    try {
+      s.confirmPair();
+    } catch (e) {
+      log(`pair confirm send failed: ${String(e)}`);
+      setStatus("could not confirm pairing");
+      setPendingSasAccept(null);
+      setPairingBusy(false);
+      setPairingPhase("idle");
+      s.cancelPairingSocket();
+      return;
+    }
+    const next: StoredPeer = {
+      deviceId: accept.device.deviceId,
+      name: accept.device.name,
+      deviceType: accept.device.type,
+      ed25519PublicKey: accept.device.ed25519PublicKey,
+      x25519PublicKey: accept.device.x25519PublicKey,
+      host: accept.host,
+      port: accept.port,
+    };
+    await savePeer(next);
+    upsertPeer(next, true);
+    const nextHost = accept.host ?? host;
+    const nextPort = accept.port || DEFAULT_PORT;
+    if (accept.host) setHost(accept.host);
+    if (accept.port) setPort(String(accept.port));
+    void saveTransportPrefs({
+      mode: "lan",
+      host: nextHost,
+      port: nextPort,
+    });
+    const transport = {
+      ...defaultTransport(nextHost),
+      mode: "lan" as const,
+      host: nextHost,
+      port: nextPort,
+    };
+    const withoutDup = peersRef.current.filter(
+      (p) => p.deviceId !== next.deviceId,
+    );
+    s.setPeers([...withoutDup, next], (p) => ({
+      ...transport,
+      host: p.host ?? nextHost,
+      port: p.port ?? nextPort,
+    }));
+    s.setActivePeer(next.deviceId);
+    s.connectPeer(next.deviceId);
+    setPendingSasAccept(null);
+    setPairingBusy(false);
+    setPairingPhase("idle");
+    log(`paired ${next.name} (${deviceFingerprint(accept.device)})`);
+    void startKeepalive("involvex Sync", `LAN ${transport.host}`);
+    setStatus(`Paired and connected · ${next.name}`);
+  }
+
+  function rejectSasPairing(): void {
+    clearPairTimer();
+    setPendingSasAccept(null);
+    setPairingBusy(false);
+    setPairingPhase("idle");
+    sessionRef.current?.cancelPairingSocket();
+    sessionRef.current?.disconnect();
+    void stopKeepalive();
+    setStatus("pair cancelled — codes differ");
+    log("pair rejected (codes differ)");
   }
 
   function connect(): void {
@@ -1476,6 +1548,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   function disconnect(): void {
     clearPairTimer();
+    setPendingSasAccept(null);
     setPairingBusy(false);
     setPairingPhase("idle");
     session?.disconnect();
@@ -2178,6 +2251,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       })
     : "";
 
+  const pairingSasCode =
+    identity && pendingSasAccept
+      ? pairingSas(
+          identity.ed25519.publicKey,
+          pendingSasAccept.device.ed25519PublicKey,
+        )
+      : "";
+
   const connected = linkUp;
   connectedRef.current = connected;
 
@@ -2618,6 +2699,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     pendingFiles,
     pairingBusy,
     pairingPhase,
+    pairingSasCode,
+    confirmSasPairing,
+    rejectSasPairing,
     scanOpen,
     setScanOpen,
     cameraPermission,

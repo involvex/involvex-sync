@@ -105,6 +105,26 @@ SSID / Wi‑Fi metadata is intentionally omitted (needs location permission).
 
 Signature input UTF-8: `v{version}|{from}|{nonce}|{ciphertext}`.
 
+## LAN pairing handshake (cleartext, before sealed frames)
+
+Plaintext JSON on the pairing WebSocket (not AEAD envelopes; no
+`PROTOCOL_VERSION` bump when adding kinds):
+
+| Kind                         | Direction       | Role                                  |
+| ---------------------------- | --------------- | ------------------------------------- |
+| `involvex-sync-pair-request` | phone → desktop | Offer device identity + keys          |
+| `involvex-sync-pair-accept`  | desktop → phone | Accept after desktop SAS confirm      |
+| `involvex-sync-pair-confirm` | phone → desktop | Phone SAS confirm; both sides may pin |
+| `involvex-sync-pair-reject`  | desktop → phone | Codes differ / user cancel            |
+
+**SAS:** `pairingSas(ed25519A, ed25519B)` — order-independent SHA-256 over the
+two lowercase Ed25519 public-key hex strings joined with `|`; first 4 bytes as
+big-endian uint32 mod `1_000_000`, zero-padded to 6 digits. A MITM key swap
+changes the code. Keys must not be written with `savePeer` until
+`pair-confirm` (desktop) / user confirm then `pair-confirm` send (phone).
+Reconnect with the same `deviceId` and both public keys unchanged may skip SAS
+and auto-accept. Paste/QR JSON pairing does not use this live handshake.
+
 ## Relay hello (cleartext, worker-verified)
 
 Before the Durable Object admits a socket to a pair room (or replaces an

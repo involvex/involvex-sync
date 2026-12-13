@@ -56,14 +56,17 @@ export { bytesToHex, hexToBytes, timingSafeEqualHex } from "./hex";
 export { LoopGuard, type LoopGuardOptions } from "./loop";
 export {
   buildPairAccept,
+  buildPairConfirm,
   buildPairReject,
   buildPairRequest,
   buildPairingPayload,
   deviceFingerprint,
   pairingQrText,
+  pairingSas,
   parsePairHandshake,
   parsePairingQr,
   type PairAcceptPayload,
+  type PairConfirmPayload,
   type PairHandshake,
   type PairRejectPayload,
   type PairRequestPayload,

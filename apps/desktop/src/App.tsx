@@ -5,6 +5,7 @@ import {
   deviceFingerprint,
   fromBase64,
   pairingQrText,
+  pairingSas,
   parseAllowedUrl,
   parsePairingQr,
   type PairRequestPayload,
@@ -313,6 +314,10 @@ export default function App() {
   const [pendingPair, setPendingPair] = useState<PairRequestPayload | null>(
     null,
   );
+  /** After "Codes match": accept sent, waiting for phone pair-confirm. */
+  const [pairAwaitingPhone, setPairAwaitingPhone] = useState(false);
+  const pendingPairRef = useRef<PairRequestPayload | null>(null);
+  pendingPairRef.current = pendingPair;
   const [history, setHistory] = useState<ClipboardHistoryEntry[]>(() => {
     const initial = loadSettings();
     setClipboardHistoryMax(initial.clipboardHistoryMax);
@@ -837,8 +842,12 @@ export default function App() {
       onPairRequest: (request) => {
         const deviceId = request.device.deviceId;
         const known = peersRef.current.find((p) => p.deviceId === deviceId);
-        if (known) {
-          // Reconnect: already paired — accept without a manual banner.
+        const keysUnchanged =
+          !!known &&
+          known.ed25519PublicKey === request.device.ed25519PublicKey &&
+          known.x25519PublicKey === request.device.x25519PublicKey;
+        if (keysUnchanged && known) {
+          // Reconnect with the same keys — accept without SAS.
           void (async () => {
             const next: StoredPeer = {
               deviceId,
@@ -853,6 +862,7 @@ export default function App() {
                 request,
                 lanRef.current?.ip ?? undefined,
                 lanRef.current?.port || DEFAULT_PORT,
+                { awaitConfirm: false },
               );
               setPeers((prev) => {
                 const idx = prev.findIndex((p) => p.deviceId === deviceId);
@@ -862,6 +872,7 @@ export default function App() {
               });
               setActivePeerId(deviceId);
               setPendingPair(null);
+              setPairAwaitingPhone(false);
               log(
                 `auto-accepted reconnect ${request.device.name} (${deviceFingerprint(request.device)})`,
               );
@@ -869,19 +880,57 @@ export default function App() {
             } catch (e) {
               log(`auto-accept failed: ${String(e)}`);
               setPendingPair(request);
+              setPairAwaitingPhone(false);
               setTab("connection");
               toast(`${request.device.name} wants to pair`, "info");
             }
           })();
           return;
         }
+        // New device or key change — require shared SAS on both sides.
         setPendingPair(request);
+        setPairAwaitingPhone(false);
         setTab("connection");
         void notifyPairRequest(request);
         toast(`${request.device.name} wants to pair`, "info");
         log(
           `pair request from ${request.device.name} (${deviceFingerprint(request.device)})`,
         );
+      },
+      onPairConfirm: (confirm) => {
+        const pending = pendingPairRef.current;
+        if (!pending || pending.device.deviceId !== confirm.deviceId) {
+          log(`pair-confirm ignored (no matching pending ${confirm.deviceId})`);
+          return;
+        }
+        void (async () => {
+          const deviceId = pending.device.deviceId;
+          const next: StoredPeer = {
+            deviceId,
+            name: pending.device.name,
+            deviceType: pending.device.type,
+            ed25519PublicKey: pending.device.ed25519PublicKey,
+            x25519PublicKey: pending.device.x25519PublicKey,
+          };
+          try {
+            await savePeer(next);
+          } catch (e) {
+            log(`save peer failed: ${String(e)}`);
+            toast("Could not save pairing", "err");
+            return;
+          }
+          setPeers((prev) => {
+            const idx = prev.findIndex((p) => p.deviceId === deviceId);
+            return idx >= 0
+              ? prev.map((p, i) => (i === idx ? { ...p, ...next } : p))
+              : [...prev, next];
+          });
+          setActivePeerId(deviceId);
+          setPendingPair(null);
+          setPairAwaitingPhone(false);
+          log(`paired ${next.name} (SAS confirmed)`);
+          toast(`Paired with ${next.name}`, "ok");
+        })();
       },
       onNoteUpsert: (note) => {
         setNotes(
@@ -2251,47 +2300,33 @@ export default function App() {
   }, [settings.driveSyncEnabled, drainDriveSyncQueue]);
 
   async function onAcceptPair(): Promise<void> {
-    if (!session || !pendingPair) return;
-    const next: StoredPeer = {
-      deviceId: pendingPair.device.deviceId,
-      name: pendingPair.device.name,
-      deviceType: pendingPair.device.type,
-      ed25519PublicKey: pendingPair.device.ed25519PublicKey,
-      x25519PublicKey: pendingPair.device.x25519PublicKey,
-    };
-    // Persist first: accepting without saving leaves the phone paired to a
-    // desktop that forgets it on restart.
-    try {
-      await savePeer(next);
-    } catch (e) {
-      log(`save peer failed: ${String(e)}`);
-      toast("Could not save pairing", "err");
-      return;
-    }
+    if (!session || !pendingPair || pairAwaitingPhone) return;
+    // Do not savePeer yet — wait for the phone's pair-confirm after SAS.
     try {
       await session.acceptPair(
         pendingPair,
         lan?.ip ?? undefined,
         lan?.port || DEFAULT_PORT,
+        { awaitConfirm: true },
       );
     } catch (e) {
-      // The request arrived on a socket that has since died; the saved peer
-      // stays, but the phone never learns it was accepted.
       log(`accept failed: ${String(e)}`);
       toast("Could not reach the device to accept", "err");
       return;
     }
-    upsertPeer(next, true);
-    setPendingPair(null);
-    log(`accepted ${next.name}`);
-    toast(`Paired with ${next.name}`, "ok");
+    setPairAwaitingPhone(true);
+    log(
+      `SAS accepted for ${pendingPair.device.name} — waiting for phone confirm`,
+    );
+    toast("Waiting for phone to confirm the code…", "info");
   }
 
   async function onRejectPair(): Promise<void> {
     if (!session || !pendingPair) return;
-    await session.rejectPair(pendingPair, "user rejected");
+    await session.rejectPair(pendingPair, "codes differ");
     setPendingPair(null);
-    log("pair rejected");
+    setPairAwaitingPhone(false);
+    log("pair rejected (codes differ)");
     toast("Pair rejected", "info");
   }
 
@@ -3206,20 +3241,35 @@ export default function App() {
               <strong>{pendingPair.device.name}</strong> wants to pair
             </p>
             <p className="mono small">
+              Code{" "}
+              {identity
+                ? pairingSas(
+                    identity.ed25519.publicKey,
+                    pendingPair.device.ed25519PublicKey,
+                  )
+                : "······"}
+            </p>
+            <p className="mono small muted">
               fp {deviceFingerprint(pendingPair.device)}
             </p>
-            <div className="row">
-              <button type="button" onClick={() => void onAcceptPair()}>
-                Accept
-              </button>
-              <button
-                type="button"
-                className="ghost"
-                onClick={() => void onRejectPair()}
-              >
-                Reject
-              </button>
-            </div>
+            {pairAwaitingPhone ? (
+              <p className="small">
+                Waiting for the phone to confirm the same code…
+              </p>
+            ) : (
+              <div className="row">
+                <button type="button" onClick={() => void onAcceptPair()}>
+                  Codes match
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void onRejectPair()}
+                >
+                  Codes differ
+                </button>
+              </div>
+            )}
           </section>
         ) : null}
 
