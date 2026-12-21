@@ -1,3 +1,7 @@
+import MaterialIcons from "@expo/vector-icons/MaterialIcons";
+import Constants from "expo-constants";
+import { useEffect, useState } from "react";
+import { Pressable, Text, TextInput, View } from "react-native";
 import {
   isA11yServiceGranted,
   openAccessibilitySettings,
@@ -16,18 +20,18 @@ import {
   openNotifyListenerSettings,
   setNotifyMirrorEnabled,
 } from "../../modules/invx-notify/src";
-import { useEffect, useState } from "react";
-import { Pressable, Switch, Text, TextInput, View } from "react-native";
-import {
-  KeyboardScreen,
-  useScrollInputOnFocus,
-} from "../components/KeyboardScreen";
 import {
   parseClipboardHistoryMax,
   saveAppSettings,
   type ClipboardHistoryMax,
 } from "../appSettings";
 import { setClipboardHistoryMax } from "../clipboardHistory";
+import {
+  KeyboardScreen,
+  useScrollInputOnFocus,
+} from "../components/KeyboardScreen";
+import { Chip } from "../components/ui/Chip";
+import { PillSwitch } from "../components/ui/PillSwitch";
 import { useSession } from "../sessionContext";
 import type { ThemePreference } from "../theme";
 import { useTheme } from "../themeContext";
@@ -58,7 +62,11 @@ const THEME_OPTIONS: { id: ThemePreference; label: string }[] = [
   { id: "github", label: "GitHub" },
 ];
 
-export function SettingsScreen() {
+type Props = {
+  onBack: () => void;
+};
+
+export function SettingsScreen({ onBack }: Props) {
   const { colors, preference, setPreference } = useTheme();
   const styles = makeStyles(colors);
   const { onFocus: scrollOnFocus } = useScrollInputOnFocus();
@@ -80,11 +88,6 @@ export function SettingsScreen() {
     setMirrorNotifs,
     setListenerGranted,
     pushKeyboardStatus,
-    pwshCmd,
-    setPwshCmd,
-    runPwshOnPc,
-    requestPcScreenshot,
-    cmdOutput,
     showActivity,
     setShowActivity,
     logs,
@@ -114,468 +117,364 @@ export function SettingsScreen() {
     };
   }, [appSettings.shizukuClipboardEnabled, appSettings.autoClipboardSync]);
 
+  const versionLabel = Constants.expoConfig?.version
+    ? `v${Constants.expoConfig.version}`
+    : "v0.1.0";
+
   return (
-    <KeyboardScreen contentContainerStyle={styles.content}>
-      <View style={styles.card}>
-        <Text style={styles.h2}>Appearance</Text>
-        <Text style={styles.muted}>Theme for this app.</Text>
-        <View style={styles.themeChips}>
-          {THEME_OPTIONS.map((opt) => (
-            <Pressable
-              key={opt.id}
-              style={[
-                styles.themeChip,
-                preference === opt.id && styles.segmentOn,
-              ]}
-              onPress={() => void setPreference(opt.id)}
-            >
-              <Text
-                style={[
-                  styles.segmentText,
-                  preference === opt.id && styles.segmentTextOn,
-                ]}
-              >
-                {opt.label}
+    <View style={styles.flex}>
+      {/* Contextual Top App Bar */}
+      <View style={styles.topBar}>
+        <View style={styles.topBarLeft}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+            style={styles.iconBtn}
+            onPress={onBack}
+          >
+            <MaterialIcons
+              name="arrow-back"
+              size={20}
+              color={colors.onSurface}
+            />
+          </Pressable>
+          <Text style={styles.topBarTitle}>Settings</Text>
+        </View>
+        <Text style={styles.monoAccent}>{versionLabel}</Text>
+      </View>
+
+      <KeyboardScreen contentContainerStyle={styles.content}>
+        {/* Appearance */}
+        <View style={styles.card}>
+          <View style={{ gap: 2 }}>
+            <Text style={styles.h2}>Appearance</Text>
+            <Text style={styles.muted}>Theme palette for this device.</Text>
+          </View>
+          <View style={styles.themeChips}>
+            {THEME_OPTIONS.map((opt) => (
+              <Chip
+                key={opt.id}
+                label={opt.label}
+                selected={preference === opt.id}
+                onPress={() => void setPreference(opt.id)}
+              />
+            ))}
+          </View>
+        </View>
+
+        {/* Clipboard & sync */}
+        <View style={styles.card}>
+          <Text style={styles.h2}>Clipboard &amp; sync</Text>
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Auto sync clipboard</Text>
+              <Text style={styles.muted}>
+                Push copied text to active peer (foreground / IME / Shizuku)
               </Text>
-            </Pressable>
-          ))}
-        </View>
-      </View>
+            </View>
+            <PillSwitch
+              value={appSettings.autoClipboardSync}
+              accessibilityLabel="Auto sync clipboard"
+              onValueChange={(next) => {
+                void saveAppSettings({ autoClipboardSync: next }).then(
+                  setAppSettings,
+                );
+                log(next ? "auto clipboard on" : "auto clipboard off");
+              }}
+            />
+          </View>
 
-      <View style={styles.card}>
-        <Text style={styles.h2}>Clipboard</Text>
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={styles.body}>Auto sync clipboard</Text>
-            <Text style={styles.muted}>
-              While this app is open, or Sync Keyboard is selected. PC must
-              enable auto sync too.
-            </Text>
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Include images</Text>
+              <Text style={styles.muted}>
+                Screenshots and copied images (≤2 MiB)
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.autoClipboardImages}
+              disabled={!appSettings.autoClipboardSync}
+              accessibilityLabel="Include images"
+              onValueChange={(next) => {
+                void saveAppSettings({ autoClipboardImages: next }).then(
+                  setAppSettings,
+                );
+                log(next ? "clipboard images on" : "clipboard images off");
+              }}
+            />
           </View>
-          <Switch
-            value={appSettings.autoClipboardSync}
-            onValueChange={(next) => {
-              void saveAppSettings({ autoClipboardSync: next }).then(
-                setAppSettings,
-              );
-              log(next ? "auto clipboard on" : "auto clipboard off");
-            }}
-            trackColor={{
-              false: colors.switchTrackOff,
-              true: colors.switchTrackOn,
-            }}
-            thumbColor={colors.switchThumb}
-          />
-        </View>
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={styles.body}>Include images</Text>
-            <Text style={styles.muted}>
-              Screenshots and copied images (≤2 MiB)
-            </Text>
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Shizuku clipboard</Text>
+              <Text style={styles.monoAccent}>
+                {shizukuStatusLabel(shizukuStatus)}
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.shizukuClipboardEnabled}
+              disabled={!appSettings.autoClipboardSync}
+              accessibilityLabel="Shizuku clipboard"
+              onValueChange={(next) => {
+                void saveAppSettings({ shizukuClipboardEnabled: next }).then(
+                  setAppSettings,
+                );
+                log(next ? "shizuku clipboard on" : "shizuku clipboard off");
+              }}
+            />
           </View>
-          <Switch
-            value={appSettings.autoClipboardImages}
-            disabled={!appSettings.autoClipboardSync}
-            onValueChange={(next) => {
-              void saveAppSettings({ autoClipboardImages: next }).then(
-                setAppSettings,
-              );
-              log(next ? "clipboard images on" : "clipboard images off");
-            }}
-            trackColor={{
-              false: colors.switchTrackOff,
-              true: colors.switchTrackOn,
-            }}
-            thumbColor={colors.switchThumb}
-          />
+
+          <View style={styles.divider} />
+
+          <View style={styles.rowBetween}>
+            <Text style={styles.body}>History retention</Text>
+            <View style={styles.row}>
+              {(
+                [10, 25, 50] as const satisfies readonly ClipboardHistoryMax[]
+              ).map((n) => (
+                <Chip
+                  key={n}
+                  compact
+                  label={`${n}`}
+                  selected={appSettings.clipboardHistoryMax === n}
+                  onPress={() => {
+                    const max = parseClipboardHistoryMax(n);
+                    setClipboardHistoryMax(max);
+                    void saveAppSettings({ clipboardHistoryMax: max }).then(
+                      setAppSettings,
+                    );
+                    log(`clipboard history max → ${max}`);
+                  }}
+                />
+              ))}
+            </View>
+          </View>
         </View>
-        <Text style={styles.body}>History retention</Text>
-        <Text style={styles.muted}>
-          How many unpinned clipboard rows to keep locally. Pins stay.
-        </Text>
-        <View style={styles.row}>
-          {([10, 25, 50] as const satisfies readonly ClipboardHistoryMax[]).map(
-            (n) => (
-              <Pressable
-                key={n}
-                style={
-                  appSettings.clipboardHistoryMax === n
-                    ? styles.btn
-                    : styles.btnGhost
-                }
-                onPress={() => {
-                  const max = parseClipboardHistoryMax(n);
-                  setClipboardHistoryMax(max);
-                  void saveAppSettings({ clipboardHistoryMax: max }).then(
-                    setAppSettings,
-                  );
-                  log(`clipboard history max → ${max}`);
-                }}
-              >
-                <Text
-                  style={
-                    appSettings.clipboardHistoryMax === n
-                      ? styles.btnText
-                      : styles.btnTextSm
+
+        {/* Android integrations */}
+        <View style={styles.card}>
+          <Text style={styles.h2}>Android integrations</Text>
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Notification mirroring</Text>
+              <Text style={listenerGranted ? styles.monoAccent : styles.mono}>
+                {listenerGranted
+                  ? "Listener granted"
+                  : "Needs Notification access"}
+              </Text>
+            </View>
+            <PillSwitch
+              value={mirrorNotifs}
+              accessibilityLabel="Notification mirroring"
+              onValueChange={(next) => {
+                void (async () => {
+                  if (next && !(await isNotifyListenerGranted())) {
+                    log("enable Notification access for involvex Sync");
+                    await openNotifyListenerSettings();
+                    setListenerGranted(await isNotifyListenerGranted());
+                    return;
                   }
-                >
-                  {n}
-                </Text>
-              </Pressable>
-            ),
-          )}
-        </View>
-        <Text style={styles.muted}>
-          Android 10+ blocks background clipboard reads. Use Share → involvex
-          Sync, keep the app foreground, Sync Keyboard IME, or Shizuku (below)
-          when available. Add the Send clipboard Quick Settings tile for a
-          one-tap send to the active device (Android may show a clipboard-access
-          toast). Requires a native rebuild after install.
-        </Text>
-      </View>
+                  await setNotifyMirrorEnabled(next);
+                  setMirrorNotifs(next);
+                  setListenerGranted(await isNotifyListenerGranted());
+                  log(
+                    next ? "notification mirror on" : "notification mirror off",
+                  );
+                })();
+              }}
+            />
+          </View>
+          <Pressable
+            style={styles.linkBtn}
+            onPress={() => {
+              void openNotifyListenerSettings().then(async () => {
+                setListenerGranted(await isNotifyListenerGranted());
+              });
+            }}
+          >
+            <Text style={styles.linkText}>
+              {listenerGranted
+                ? "Manage Notification access"
+                : "Open Notification access"}
+            </Text>
+          </Pressable>
 
-      <View style={styles.card}>
-        <Text style={styles.h2}>Keyboard</Text>
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={styles.body}>Sync Keyboard</Text>
-            <Text style={styles.muted}>
-              IME {imeActive ? "active" : "inactive"} · enable in Android input
-              settings
-            </Text>
+          <View style={styles.divider} />
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Sync Keyboard (IME)</Text>
+              <Text style={imeActive ? styles.monoAccent : styles.mono}>
+                {imeActive ? "Active input method" : "Inactive input method"}
+              </Text>
+            </View>
+            <PillSwitch
+              value={imeReceive}
+              accessibilityLabel="Sync Keyboard"
+              onValueChange={(next) => {
+                void (async () => {
+                  await setImeReceiveEnabled(next);
+                  setImeReceive(next);
+                  imeReceiveRef.current = next;
+                  pushKeyboardStatus();
+                  log(next ? "receive keyboard on" : "receive keyboard off");
+                })();
+              }}
+            />
           </View>
-          <Switch
-            value={imeReceive}
-            onValueChange={(next) => {
-              void (async () => {
-                await setImeReceiveEnabled(next);
-                setImeReceive(next);
-                imeReceiveRef.current = next;
-                pushKeyboardStatus();
-                log(next ? "receive keyboard on" : "receive keyboard off");
-              })();
-            }}
-            trackColor={{
-              false: colors.switchTrackOff,
-              true: colors.switchTrackOn,
-            }}
-            thumbColor={colors.switchThumb}
-          />
-        </View>
-        <Pressable
-          style={styles.linkBtn}
-          onPress={() => void openImeSettings()}
-        >
-          <Text style={styles.linkText}>Open IME settings</Text>
-        </Pressable>
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={styles.body}>Receive via accessibility</Text>
-            <Text style={styles.muted}>
-              {a11yGranted
-                ? "Service on — used when IME is not selected"
-                : "Needs Accessibility access (opt-in)"}
-            </Text>
-          </View>
-          <Switch
-            value={a11yReceive}
-            onValueChange={(next) => {
-              void (async () => {
-                if (next && !(await isA11yServiceGranted())) {
-                  log("enable involvex Sync input in Accessibility");
-                  await openAccessibilitySettings();
+          <Pressable
+            style={styles.linkBtn}
+            onPress={() => void openImeSettings()}
+          >
+            <Text style={styles.linkText}>Open IME settings</Text>
+          </Pressable>
+
+          <View style={styles.divider} />
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Accessibility receive</Text>
+              <Text style={a11yGranted ? styles.monoAccent : styles.mono}>
+                {a11yGranted
+                  ? "Service granted"
+                  : "Optional fallback when IME inactive"}
+              </Text>
+            </View>
+            <PillSwitch
+              value={a11yReceive}
+              accessibilityLabel="Accessibility receive"
+              onValueChange={(next) => {
+                void (async () => {
+                  if (next && !(await isA11yServiceGranted())) {
+                    log("enable involvex Sync input in Accessibility");
+                    await openAccessibilitySettings();
+                    const granted = await isA11yServiceGranted();
+                    setA11yGranted(granted);
+                    a11yGrantedRef.current = granted;
+                    pushKeyboardStatus();
+                    return;
+                  }
+                  await setA11yReceiveEnabled(next);
+                  setA11yReceive(next);
+                  a11yReceiveRef.current = next;
                   const granted = await isA11yServiceGranted();
                   setA11yGranted(granted);
                   a11yGrantedRef.current = granted;
                   pushKeyboardStatus();
-                  return;
-                }
-                await setA11yReceiveEnabled(next);
-                setA11yReceive(next);
-                a11yReceiveRef.current = next;
+                  log(
+                    next
+                      ? "a11y keyboard receive on"
+                      : "a11y keyboard receive off",
+                  );
+                })();
+              }}
+            />
+          </View>
+          <Pressable
+            style={styles.linkBtn}
+            onPress={() => {
+              void openAccessibilitySettings().then(async () => {
                 const granted = await isA11yServiceGranted();
                 setA11yGranted(granted);
                 a11yGrantedRef.current = granted;
                 pushKeyboardStatus();
-                log(
-                  next
-                    ? "a11y keyboard receive on"
-                    : "a11y keyboard receive off",
-                );
-              })();
+              });
             }}
-            trackColor={{
-              false: colors.switchTrackOff,
-              true: colors.switchTrackOn,
-            }}
-            thumbColor={colors.switchThumb}
-          />
-        </View>
-        <Pressable
-          style={styles.linkBtn}
-          onPress={() => {
-            void openAccessibilitySettings().then(async () => {
-              const granted = await isA11yServiceGranted();
-              setA11yGranted(granted);
-              a11yGrantedRef.current = granted;
-              pushKeyboardStatus();
-            });
-          }}
-        >
-          <Text style={styles.linkText}>
-            {a11yGranted
-              ? "Manage Accessibility access"
-              : "Open Accessibility settings"}
-          </Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.h2}>Notifications</Text>
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={styles.body}>Notification mirror</Text>
-            <Text style={styles.muted}>
-              {listenerGranted ? "Access granted" : "Needs Notification access"}
+          >
+            <Text style={styles.linkText}>
+              {a11yGranted
+                ? "Manage Accessibility access"
+                : "Open Accessibility settings"}
             </Text>
-          </View>
-          <Switch
-            value={mirrorNotifs}
-            onValueChange={(next) => {
-              void (async () => {
-                if (next && !(await isNotifyListenerGranted())) {
-                  log("enable Notification access for involvex Sync");
-                  await openNotifyListenerSettings();
-                  setListenerGranted(await isNotifyListenerGranted());
-                  return;
-                }
-                await setNotifyMirrorEnabled(next);
-                setMirrorNotifs(next);
-                setListenerGranted(await isNotifyListenerGranted());
-                log(
-                  next ? "notification mirror on" : "notification mirror off",
-                );
-              })();
-            }}
-            trackColor={{
-              false: colors.switchTrackOff,
-              true: colors.switchTrackOn,
-            }}
-            thumbColor={colors.switchThumb}
-          />
+          </Pressable>
         </View>
-        <Pressable
-          style={styles.linkBtn}
-          onPress={() => {
-            void openNotifyListenerSettings().then(async () => {
-              setListenerGranted(await isNotifyListenerGranted());
-            });
-          }}
-        >
-          <Text style={styles.linkText}>
-            {listenerGranted
-              ? "Manage Notification access"
-              : "Open Notification access"}
+
+        {/* Google Drive */}
+        <View style={styles.card}>
+          <Text style={styles.h2}>Google Drive</Text>
+          <Text style={styles.muted}>
+            Web OAuth redirect Worker (optional overrides):
           </Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.h2}>Remote · Termux</Text>
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={styles.body}>Allow remote Termux</Text>
-            <Text style={styles.muted}>
-              Let the PC run bash via InVx Termux
-            </Text>
-          </View>
-          <Switch
-            value={appSettings.allowRemoteTermux}
-            onValueChange={(next) => {
-              void saveAppSettings({ allowRemoteTermux: next }).then(
-                setAppSettings,
-              );
-              log(next ? "remote termux on" : "remote termux off");
-            }}
-            trackColor={{
-              false: colors.switchTrackOff,
-              true: colors.switchTrackOn,
-            }}
-            thumbColor={colors.switchThumb}
-          />
-        </View>
-        <Text style={styles.muted}>
-          Required in Termux: set allow-external-apps=true in
-          ~/.termux/termux.properties, then restart Termux. For termux-toast /
-          termux-open-url install Termux:API (com.involvex.termux_app.api) and
-          pkg install termux-api. Test Termux should show real stdout/exit — not
-          just “started”.
-        </Text>
-        <Pressable style={styles.linkBtn} onPress={() => void testTermux()}>
-          <Text style={styles.linkText}>Test Termux RUN_COMMAND</Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.h2}>Remote · PC</Text>
-        <Text style={styles.muted}>
-          PC must enable “Allow remote PowerShell”.
-        </Text>
-        <TextInput
-          style={[styles.input, styles.multiline]}
-          multiline
-          placeholder="Get-Date"
-          placeholderTextColor={colors.placeholder}
-          value={pwshCmd}
-          onChangeText={setPwshCmd}
-          onFocus={scrollOnFocus}
-        />
-        <Pressable style={styles.btn} onPress={runPwshOnPc}>
-          <Text style={styles.btnText}>Run on PC</Text>
-        </Pressable>
-        <Pressable style={styles.btn} onPress={requestPcScreenshot}>
-          <Text style={styles.btnText}>Request PC screenshot (ADB)</Text>
-        </Pressable>
-        <Text style={styles.muted}>
-          PC must enable “Allow phone to request ADB screenshot” and have
-          USB/Wi‑Fi debugging. Image returns via clipboard sync (≤2 MiB).
-        </Text>
-        {cmdOutput ? (
           <Text style={styles.mono} selectable>
-            {cmdOutput}
+            https://involvex-sync-oauth.involvex.workers.dev/oauth
           </Text>
-        ) : null}
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.h2}>Google Drive</Text>
-        <Text style={styles.muted}>
-          Use the Web OAuth client. Redirect + token Worker (awesome-github-app
-          pattern):
-        </Text>
-        <Text style={styles.mono} selectable>
-          https://involvex-sync-oauth.involvex.workers.dev/oauth
-        </Text>
-        <Text style={styles.muted}>
-          Do not add involvex-sync:// on the Web client. Optional override of
-          app.json client ID:
-        </Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Web OAuth client ID (optional override)"
-          placeholderTextColor={colors.placeholder}
-          value={appSettings.driveOAuthClientId}
-          autoCapitalize="none"
-          autoCorrect={false}
-          onChangeText={(text) => {
-            void saveAppSettings({ driveOAuthClientId: text }).then(
-              setAppSettings,
-            );
-          }}
-          onFocus={scrollOnFocus}
-        />
-        <TextInput
-          style={styles.input}
-          placeholder="Drive folder ID (optional)"
-          placeholderTextColor={colors.placeholder}
-          value={appSettings.driveFolderId}
-          autoCapitalize="none"
-          autoCorrect={false}
-          onChangeText={(text) => {
-            void saveAppSettings({ driveFolderId: text }).then(setAppSettings);
-          }}
-          onFocus={scrollOnFocus}
-        />
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={styles.body}>Drive upload shortcut</Text>
-            <Text style={styles.muted}>
-              Show Drive actions as preferred on Files tab
-            </Text>
-          </View>
-          <Switch
-            value={appSettings.driveUploadEnabled}
-            onValueChange={(next) => {
-              void saveAppSettings({ driveUploadEnabled: next }).then(
+          <TextInput
+            style={styles.input}
+            placeholder="Web OAuth client ID (optional override)"
+            placeholderTextColor={colors.placeholder}
+            value={appSettings.driveOAuthClientId}
+            autoCapitalize="none"
+            autoCorrect={false}
+            onChangeText={(text) => {
+              void saveAppSettings({ driveOAuthClientId: text }).then(
                 setAppSettings,
               );
-              log(next ? "drive upload on" : "drive upload off");
             }}
-            trackColor={{
-              false: colors.switchTrackOff,
-              true: colors.switchTrackOn,
-            }}
-            thumbColor={colors.switchThumb}
+            onFocus={scrollOnFocus}
           />
-        </View>
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.h2}>Notes & secrets</Text>
-        <Text style={styles.muted}>
-          Synced notes and the vault live on the Files tab. They fan out to
-          every connected host when Live.
-        </Text>
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.h2}>Background clipboard (Shizuku)</Text>
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={styles.body}>Background clipboard (Shizuku)</Text>
-            <Text style={styles.muted}>
-              {shizukuStatusLabel(shizukuStatus)}
-            </Text>
-          </View>
-          <Switch
-            value={appSettings.shizukuClipboardEnabled}
-            disabled={!appSettings.autoClipboardSync}
-            onValueChange={(next) => {
-              void saveAppSettings({ shizukuClipboardEnabled: next }).then(
+          <TextInput
+            style={styles.input}
+            placeholder="Drive folder ID (optional)"
+            placeholderTextColor={colors.placeholder}
+            value={appSettings.driveFolderId}
+            autoCapitalize="none"
+            autoCorrect={false}
+            onChangeText={(text) => {
+              void saveAppSettings({ driveFolderId: text }).then(
                 setAppSettings,
               );
-              log(next ? "shizuku clipboard on" : "shizuku clipboard off");
             }}
-            trackColor={{
-              false: colors.switchTrackOff,
-              true: colors.switchTrackOn,
-            }}
-            thumbColor={colors.switchThumb}
+            onFocus={scrollOnFocus}
           />
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Drive upload shortcut</Text>
+              <Text style={styles.muted}>
+                Highlight Drive actions on the Files tab
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.driveUploadEnabled}
+              accessibilityLabel="Drive upload shortcut"
+              onValueChange={(next) => {
+                void saveAppSettings({ driveUploadEnabled: next }).then(
+                  setAppSettings,
+                );
+                log(next ? "drive upload on" : "drive upload off");
+              }}
+            />
+          </View>
         </View>
-        <Text style={styles.muted}>
-          Needs the Shizuku app authorized (re-auth after reboot). OEM battery
-          killers may still stop background work. Text-only via Shizuku; images
-          still need foreground / IME. Share / IME remain the defaults.
-          {!appSettings.autoClipboardSync
-            ? " Turn on Auto sync clipboard first."
-            : ""}
-        </Text>
-      </View>
 
-      <View style={styles.card}>
-        <Pressable
-          style={styles.headerRow}
-          onPress={() => setShowActivity((v) => !v)}
-        >
-          <Text style={styles.h2}>Activity</Text>
-          <Text style={styles.chevron}>{showActivity ? "▾" : "▸"}</Text>
-        </Pressable>
-        {showActivity ? (
-          logs.map((line) => (
-            <Text key={line} style={styles.mono}>
-              {line}
-            </Text>
-          ))
-        ) : logs[0] ? (
-          <Text style={styles.mono} numberOfLines={1}>
-            {logs[0]}
-          </Text>
-        ) : (
-          <Text style={styles.muted}>No events yet.</Text>
-        )}
-      </View>
-    </KeyboardScreen>
+        {/* Diagnostics */}
+        <View style={styles.card}>
+          <View style={styles.settingRow}>
+            <Text style={styles.body}>Show activity logs</Text>
+            <PillSwitch
+              value={showActivity}
+              accessibilityLabel="Show activity logs"
+              onValueChange={setShowActivity}
+            />
+          </View>
+          {showActivity ? (
+            <View style={styles.codeBlock}>
+              {logs.length === 0 ? (
+                <Text style={styles.muted}>No events yet.</Text>
+              ) : (
+                logs.map((line) => (
+                  <Text key={line} style={styles.mono}>
+                    {line}
+                  </Text>
+                ))
+              )}
+            </View>
+          ) : null}
+          <Pressable style={styles.btnGhost} onPress={() => void testTermux()}>
+            <Text style={styles.btnGhostText}>Test Termux bridge</Text>
+          </Pressable>
+        </View>
+      </KeyboardScreen>
+    </View>
   );
 }

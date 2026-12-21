@@ -1,10 +1,20 @@
+import {
+  Commissioner_400Regular,
+  Commissioner_500Medium,
+  Commissioner_600SemiBold,
+} from "@expo-google-fonts/commissioner";
+import { Outfit_600SemiBold } from "@expo-google-fonts/outfit";
+import { RedHatMono_500Medium } from "@expo-google-fonts/red-hat-mono";
+import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { CameraView } from "expo-camera";
+import { useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { Modal, Pressable, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { TabBar, type AppTab } from "./src/components/TabBar";
+import { CommandsScreen } from "./src/screens/CommandsScreen";
 import { ConnectionScreen } from "./src/screens/ConnectionScreen";
 import { FilesScreen } from "./src/screens/FilesScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
@@ -25,20 +35,40 @@ function AppShell() {
     onScanPayload,
     hydrated,
   } = useSession();
+  const [fontsLoaded, fontError] = useFonts({
+    Outfit_600SemiBold,
+    Commissioner_400Regular,
+    Commissioner_500Medium,
+    Commissioner_600SemiBold,
+    RedHatMono_500Medium,
+  });
   const [tab, setTab] = useState<AppTab>("home");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const fontsReady = fontsLoaded || Boolean(fontError);
 
   useEffect(() => {
-    if (!themeReady || !hydrated) return;
+    if (!themeReady || !hydrated || !fontsReady) return;
     void SplashScreen.hideAsync().catch(() => {
       /* already hidden */
     });
-  }, [themeReady, hydrated]);
+  }, [themeReady, hydrated, fontsReady]);
+
+  const handleTabChange = (next: AppTab) => {
+    setSettingsOpen(false);
+    setTab(next);
+  };
 
   return (
     <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
-      <StatusBar style={resolved === "dark" ? "light" : "dark"} />
+      <StatusBar style={resolved === "light" ? "dark" : "light"} />
       <Modal visible={finding} animationType="fade" transparent={false}>
         <View style={styles.findRoot}>
+          <MaterialIcons
+            name="notifications-active"
+            size={48}
+            color={colors.secondary}
+          />
           <Text style={styles.findTitle}>Find phone</Text>
           <Text style={styles.findBody}>
             Your PC is looking for this device.
@@ -67,17 +97,31 @@ function AppShell() {
             <Text style={styles.muted}>Camera permission required.</Text>
           )}
           <Pressable style={styles.btnGhost} onPress={() => setScanOpen(false)}>
-            <Text style={styles.btnText}>Cancel</Text>
+            <Text style={styles.btnGhostText}>Cancel</Text>
           </Pressable>
         </SafeAreaView>
       </Modal>
       <View style={styles.flex}>
-        {tab === "home" ? <HomeScreen /> : null}
-        {tab === "connection" ? <ConnectionScreen /> : null}
-        {tab === "files" ? <FilesScreen /> : null}
-        {tab === "settings" ? <SettingsScreen /> : null}
+        {settingsOpen ? (
+          <SettingsScreen onBack={() => setSettingsOpen(false)} />
+        ) : (
+          <>
+            {tab === "home" ? (
+              <HomeScreen onOpenSettings={() => setSettingsOpen(true)} />
+            ) : null}
+            {tab === "files" ? (
+              <FilesScreen onOpenSettings={() => setSettingsOpen(true)} />
+            ) : null}
+            {tab === "commands" ? (
+              <CommandsScreen onOpenSettings={() => setSettingsOpen(true)} />
+            ) : null}
+            {tab === "connection" ? (
+              <ConnectionScreen onOpenSettings={() => setSettingsOpen(true)} />
+            ) : null}
+          </>
+        )}
       </View>
-      <TabBar active={tab} onChange={setTab} />
+      <TabBar active={settingsOpen ? null : tab} onChange={handleTabChange} />
     </SafeAreaView>
   );
 }

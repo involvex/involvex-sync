@@ -1,5 +1,6 @@
+import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Pressable, Switch, Text, TextInput, View } from "react-native";
+import { Alert, Pressable, Text, TextInput, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
@@ -9,6 +10,7 @@ import {
   KeyboardScreen,
   useScrollInputOnFocus,
 } from "../components/KeyboardScreen";
+import { PillSwitch } from "../components/ui/PillSwitch";
 import {
   clearDriveTokens,
   connectGoogleDrive,
@@ -31,7 +33,11 @@ import { makeStyles } from "../ui/styles";
 
 const SECRET_KINDS: SecretKind[] = ["api_key", "password", "token", "text"];
 
-export function FilesScreen() {
+type Props = {
+  onOpenSettings: () => void;
+};
+
+export function FilesScreen({ onOpenSettings }: Props) {
   const { colors } = useTheme();
   const styles = makeStyles(colors);
   const { onFocus: scrollOnFocus } = useScrollInputOnFocus();
@@ -235,416 +241,447 @@ export function FilesScreen() {
   };
 
   return (
-    <KeyboardScreen contentContainerStyle={styles.content}>
-      <View style={styles.card}>
-        <Text style={styles.h2}>Files</Text>
-        <Text style={styles.muted}>
-          {appSettings.incomingFilesUri
-            ? `Saves to ${appSettings.incomingFilesLabel || "picked folder"}`
-            : "No folder picked — files land in private app storage."}
-        </Text>
-        <Pressable style={styles.btn} onPress={() => void pickIncomingFolder()}>
-          <Text style={styles.btnText}>
-            {appSettings.incomingFilesUri
-              ? "Change save folder"
-              : "Pick save folder (SD / Files)"}
+    <View style={styles.flex}>
+      <View style={styles.topBar}>
+        <View style={styles.topBarTitleWrap}>
+          <Text style={styles.topBarTitle}>Files &amp; Vault</Text>
+          <Text style={styles.monoSoft}>
+            {connected ? "Connected · Sync ready" : "Offline · Queue enabled"}
           </Text>
-        </Pressable>
-        {appSettings.incomingFilesUri ? (
-          <Pressable
-            style={styles.linkBtn}
-            onPress={() => void clearIncomingFolder()}
-          >
-            <Text style={styles.linkText}>Clear save folder</Text>
-          </Pressable>
-        ) : null}
-        <Pressable
-          style={styles.btnGhost}
-          onPress={() => void pickAndSendFile()}
-        >
-          <Text style={styles.btnText}>Send file to PC</Text>
-        </Pressable>
-        {transferProgress ? (
-          <View style={styles.settingRow}>
-            <View style={styles.settingCopy}>
-              <Text style={styles.body}>
-                {transferProgress.direction === "out" ? "Sending" : "Receiving"}{" "}
-                {transferProgress.name}
-              </Text>
-              <Text style={styles.muted}>{transferProgress.percent}%</Text>
-            </View>
-            <Pressable
-              style={styles.linkBtn}
-              onPress={() => abortTransfer(transferProgress.transferId)}
-            >
-              <Text style={styles.linkText}>Cancel</Text>
-            </Pressable>
-          </View>
-        ) : null}
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.h2}>Folder sync → PC</Text>
-        <Text style={styles.muted}>
-          Opt-in: watch a folder while Sync is Live. Root files only (no
-          subfolders). Continues in the background while the keepalive
-          notification is up — OEM battery killers may still pause it. Soft cap
-          100 MiB. PC saves into its incoming folder.
-        </Text>
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={styles.body}>Enable folder sync</Text>
-            <Text style={styles.muted}>
-              {appSettings.folderSyncUri
-                ? `Watching ${appSettings.folderSyncLabel || "picked folder"}`
-                : "Pick a watch folder first"}
-            </Text>
-          </View>
-          <Switch
-            value={appSettings.folderSyncEnabled}
-            disabled={!appSettings.folderSyncUri.trim()}
-            onValueChange={(next) => {
-              void saveAppSettings({ folderSyncEnabled: next }).then(
-                setAppSettings,
-              );
-              log(next ? "folder sync on" : "folder sync off");
-            }}
-            trackColor={{
-              false: colors.switchTrackOff,
-              true: colors.switchTrackOn,
-            }}
-            thumbColor={colors.switchThumb}
-          />
         </View>
         <Pressable
-          style={styles.btn}
-          onPress={() => void pickFolderSyncFolder()}
+          accessibilityRole="button"
+          accessibilityLabel="Open settings"
+          style={styles.iconBtn}
+          onPress={onOpenSettings}
         >
-          <Text style={styles.btnText}>
-            {appSettings.folderSyncUri
-              ? "Change watch folder"
-              : "Pick watch folder"}
-          </Text>
+          <MaterialIcons name="settings" size={20} color={colors.onSurface} />
         </Pressable>
-        {appSettings.incomingFilesUri ? (
-          <Pressable
-            style={styles.linkBtn}
-            onPress={() => void setFolderSyncFromIncoming()}
-          >
-            <Text style={styles.linkText}>Use save folder as watch folder</Text>
-          </Pressable>
-        ) : null}
-        {appSettings.folderSyncUri ? (
-          <Pressable
-            style={styles.linkBtn}
-            onPress={() => void clearFolderSyncFolder()}
-          >
-            <Text style={styles.linkText}>Clear watch folder</Text>
-          </Pressable>
-        ) : null}
-        <Pressable
-          style={styles.btnGhost}
-          disabled={!appSettings.folderSyncUri.trim()}
-          onPress={() => void scanFolderSyncNow()}
-        >
-          <Text style={styles.btnText}>Scan now</Text>
-        </Pressable>
-        <Text style={styles.muted}>
-          Status: {folderSyncStatus}
-          {!connected ? " · not Live" : ""}
-        </Text>
       </View>
-
-      <View style={styles.card}>
-        <Text style={styles.h2}>Google Drive</Text>
-        <Text style={styles.muted}>
-          {driveTokens
-            ? `Signed in${driveTokens.email ? ` as ${driveTokens.email}` : ""}`
-            : resolveDriveClientId(appSettings.driveOAuthClientId)
-              ? "Not connected — tap Connect Google Drive."
-              : "Not connected — set OAuth client ID in Settings."}
-        </Text>
-        {driveTokens ? (
-          <>
-            <Pressable
-              style={styles.btn}
-              disabled={driveBusy}
-              onPress={() => void onUploadToDrive()}
-            >
-              <Text style={styles.btnText}>Upload file to Drive</Text>
-            </Pressable>
-            <Pressable
-              style={styles.btnGhost}
-              disabled={driveBusy}
-              onPress={() => void onListDrive()}
-            >
-              <Text style={styles.btnText}>List folder</Text>
-            </Pressable>
-            <Pressable
-              style={styles.linkBtn}
-              onPress={() => void onDisconnectDrive()}
-            >
-              <Text style={styles.linkText}>Disconnect Google</Text>
-            </Pressable>
-            {driveFiles.map((f) => (
-              <View key={f.id} style={{ marginTop: 8, gap: 4 }}>
-                <Text style={styles.mono}>{f.name}</Text>
-                <Pressable onPress={() => void onDownloadDriveFile(f)}>
-                  <Text style={styles.linkText}>Download</Text>
-                </Pressable>
-              </View>
-            ))}
-          </>
-        ) : (
+      <KeyboardScreen contentContainerStyle={styles.content}>
+        <View style={styles.card}>
+          <Text style={styles.h2}>Files</Text>
+          <Text style={styles.muted}>
+            {appSettings.incomingFilesUri
+              ? `Saves to ${appSettings.incomingFilesLabel || "picked folder"}`
+              : "No folder picked — files land in private app storage."}
+          </Text>
           <Pressable
             style={styles.btn}
-            disabled={
-              driveBusy || !resolveDriveClientId(appSettings.driveOAuthClientId)
-            }
-            onPress={() => void onConnectDrive()}
+            onPress={() => void pickIncomingFolder()}
           >
-            <Text style={styles.btnText}>Connect Google Drive</Text>
-          </Pressable>
-        )}
-        <View style={styles.settingRow}>
-          <View style={styles.settingCopy}>
-            <Text style={styles.body}>Prefer Drive uploads</Text>
-            <Text style={styles.muted}>
-              Highlight Drive actions on this tab (manual upload still required)
+            <Text style={styles.btnText}>
+              {appSettings.incomingFilesUri
+                ? "Change save folder"
+                : "Pick save folder (SD / Files)"}
             </Text>
-          </View>
-          <Switch
-            value={appSettings.driveUploadEnabled}
-            onValueChange={(next) => {
-              void saveAppSettings({ driveUploadEnabled: next }).then(
-                setAppSettings,
-              );
-            }}
-            trackColor={{
-              false: colors.switchTrackOff,
-              true: colors.switchTrackOn,
-            }}
-            thumbColor={colors.switchThumb}
-          />
-        </View>
-      </View>
-
-      {pendingFiles.length > 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.h2}>Pending share</Text>
-          {pendingFiles.map((f) => (
-            <Text key={f.uri} style={styles.mono}>
-              {f.name} ({f.mimeType})
-            </Text>
-          ))}
-          <Pressable style={styles.btn} onPress={() => void sendPendingFiles()}>
-            <Text style={styles.btnText}>Send when connected</Text>
           </Pressable>
-        </View>
-      ) : null}
-
-      <View style={styles.card}>
-        <Text style={styles.h2}>Notes</Text>
-        <Text style={styles.muted}>
-          Quick notes sync to your PC when connected
-          {connected ? "." : " (offline — will queue)."}
-        </Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Title"
-          placeholderTextColor={colors.placeholder}
-          value={noteTitle}
-          onChangeText={setNoteTitle}
-          onFocus={scrollOnFocus}
-        />
-        <TextInput
-          style={[styles.input, { minHeight: 72, textAlignVertical: "top" }]}
-          placeholder="Note"
-          placeholderTextColor={colors.placeholder}
-          value={noteBody}
-          onChangeText={setNoteBody}
-          multiline
-          onFocus={scrollOnFocus}
-        />
-        <Pressable style={styles.btn} onPress={() => void onSaveNote()}>
-          <Text style={styles.btnText}>
-            {editingNoteId ? "Update note" : "Save note"}
-          </Text>
-        </Pressable>
-        {editingNoteId ? (
-          <Pressable
-            style={styles.linkBtn}
-            onPress={() => {
-              setEditingNoteId(undefined);
-              setNoteTitle("");
-              setNoteBody("");
-            }}
-          >
-            <Text style={styles.linkText}>Cancel edit</Text>
-          </Pressable>
-        ) : null}
-        {notes.map((n) => (
-          <View key={n.id} style={{ marginTop: 10, gap: 4 }}>
-            <Text style={styles.mono}>{n.title}</Text>
-            <Text style={styles.muted} numberOfLines={3}>
-              {n.body || "(empty)"}
-            </Text>
-            <View style={{ flexDirection: "row", gap: 12 }}>
-              <Pressable
-                onPress={() => {
-                  setEditingNoteId(n.id);
-                  setNoteTitle(n.title);
-                  setNoteBody(n.body);
-                }}
-              >
-                <Text style={styles.linkText}>Edit</Text>
-              </Pressable>
-              <Pressable onPress={() => void removeNote(n.id)}>
-                <Text style={styles.linkText}>Delete</Text>
-              </Pressable>
-            </View>
-          </View>
-        ))}
-        {notes.length === 0 ? (
-          <Text style={styles.muted}>No notes yet.</Text>
-        ) : null}
-      </View>
-
-      <View style={styles.card}>
-        <Text style={styles.h2}>Secrets</Text>
-        <Text style={styles.muted}>
-          API keys and passwords — encrypted at rest, biometric unlock, syncs
-          ciphertext to PC.
-        </Text>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          {vaultUnlocked ? (
-            <Pressable style={styles.btnGhost} onPress={lockSecrets}>
-              <Text style={styles.btnText}>Lock</Text>
+          {appSettings.incomingFilesUri ? (
+            <Pressable
+              style={styles.linkBtn}
+              onPress={() => void clearIncomingFolder()}
+            >
+              <Text style={styles.linkText}>Clear save folder</Text>
             </Pressable>
-          ) : (
-            <Pressable style={styles.btn} onPress={() => void unlockSecrets()}>
-              <Text style={styles.btnText}>Unlock</Text>
-            </Pressable>
-          )}
+          ) : null}
           <Pressable
             style={styles.btnGhost}
-            onPress={() => void enableSecretsVault()}
+            onPress={() => void pickAndSendFile()}
           >
-            <Text style={styles.btnText}>Enable vault</Text>
+            <Text style={styles.btnGhostText}>Send file to PC</Text>
           </Pressable>
+          {transferProgress ? (
+            <View style={styles.settingRow}>
+              <View style={styles.settingCopy}>
+                <Text style={styles.body}>
+                  {transferProgress.direction === "out"
+                    ? "Sending"
+                    : "Receiving"}{" "}
+                  {transferProgress.name}
+                </Text>
+                <Text style={styles.muted}>{transferProgress.percent}%</Text>
+              </View>
+              <Pressable
+                style={styles.linkBtn}
+                onPress={() => abortTransfer(transferProgress.transferId)}
+              >
+                <Text style={styles.linkText}>Cancel</Text>
+              </Pressable>
+            </View>
+          ) : null}
         </View>
 
-        {vaultUnlocked ? (
-          <>
-            <TextInput
-              style={styles.input}
-              placeholder="Label (e.g. OpenAI)"
-              placeholderTextColor={colors.placeholder}
-              value={secretLabel}
-              onChangeText={setSecretLabel}
-              onFocus={scrollOnFocus}
-            />
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {SECRET_KINDS.map((k) => (
-                <Pressable
-                  key={k}
-                  style={secretKind === k ? styles.btn : styles.btnGhost}
-                  onPress={() => setSecretKind(k)}
-                >
-                  <Text style={styles.btnText}>{k}</Text>
-                </Pressable>
-              ))}
-            </View>
-            <TextInput
-              style={styles.input}
-              placeholder="Secret value"
-              placeholderTextColor={colors.placeholder}
-              value={secretValue}
-              onChangeText={setSecretValue}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              onFocus={scrollOnFocus}
-            />
-            <Pressable style={styles.btn} onPress={() => void onSaveSecret()}>
-              <Text style={styles.btnText}>Save secret</Text>
-            </Pressable>
-          </>
-        ) : (
+        <View style={styles.card}>
+          <Text style={styles.h2}>Folder sync → PC</Text>
           <Text style={styles.muted}>
-            Unlock to add or reveal secret values. Labels stay visible.
+            Opt-in: watch a folder while Sync is Live. Root files only (no
+            subfolders). Continues in the background while the keepalive
+            notification is up — OEM battery killers may still pause it. Soft
+            cap 100 MiB. PC saves into its incoming folder.
           </Text>
-        )}
-
-        {secrets.map((s) => (
-          <View key={s.id} style={{ marginTop: 10, gap: 4 }}>
-            <Text style={styles.mono}>
-              {s.label} · {s.kind}
-            </Text>
-            {revealed[s.id] ? (
-              <Text style={styles.muted} selectable>
-                {revealed[s.id]}
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Enable folder sync</Text>
+              <Text style={styles.muted}>
+                {appSettings.folderSyncUri
+                  ? `Watching ${appSettings.folderSyncLabel || "picked folder"}`
+                  : "Pick a watch folder first"}
               </Text>
-            ) : (
-              <Text style={styles.muted}>••••••••</Text>
-            )}
-            <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
+            </View>
+            <PillSwitch
+              value={appSettings.folderSyncEnabled}
+              disabled={!appSettings.folderSyncUri.trim()}
+              accessibilityLabel="Enable folder sync"
+              onValueChange={(next) => {
+                void saveAppSettings({ folderSyncEnabled: next }).then(
+                  setAppSettings,
+                );
+                log(next ? "folder sync on" : "folder sync off");
+              }}
+            />
+          </View>
+          <Pressable
+            style={styles.btn}
+            onPress={() => void pickFolderSyncFolder()}
+          >
+            <Text style={styles.btnText}>
+              {appSettings.folderSyncUri
+                ? "Change watch folder"
+                : "Pick watch folder"}
+            </Text>
+          </Pressable>
+          {appSettings.incomingFilesUri ? (
+            <Pressable
+              style={styles.linkBtn}
+              onPress={() => void setFolderSyncFromIncoming()}
+            >
+              <Text style={styles.linkText}>
+                Use save folder as watch folder
+              </Text>
+            </Pressable>
+          ) : null}
+          {appSettings.folderSyncUri ? (
+            <Pressable
+              style={styles.linkBtn}
+              onPress={() => void clearFolderSyncFolder()}
+            >
+              <Text style={styles.linkText}>Clear watch folder</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            style={styles.btnGhost}
+            disabled={!appSettings.folderSyncUri.trim()}
+            onPress={() => void scanFolderSyncNow()}
+          >
+            <Text style={styles.btnGhostText}>Scan now</Text>
+          </Pressable>
+          <Text style={styles.muted}>
+            Status: {folderSyncStatus}
+            {!connected ? " · not Live" : ""}
+          </Text>
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.h2}>Google Drive</Text>
+          <Text style={styles.muted}>
+            {driveTokens
+              ? `Signed in${driveTokens.email ? ` as ${driveTokens.email}` : ""}`
+              : resolveDriveClientId(appSettings.driveOAuthClientId)
+                ? "Not connected — tap Connect Google Drive."
+                : "Not connected — set OAuth client ID in Settings."}
+          </Text>
+          {driveTokens ? (
+            <>
               <Pressable
-                onPress={() => {
-                  void (async () => {
-                    try {
-                      const value = await revealSecret(s);
-                      setRevealed((prev) => ({ ...prev, [s.id]: value }));
-                    } catch (e) {
-                      Alert.alert("Secrets", String(e));
-                    }
-                  })();
-                }}
+                style={styles.btn}
+                disabled={driveBusy}
+                onPress={() => void onUploadToDrive()}
               >
-                <Text style={styles.linkText}>Reveal</Text>
+                <Text style={styles.btnText}>Upload file to Drive</Text>
               </Pressable>
-              {revealed[s.id] ? (
+              <Pressable
+                style={styles.btnGhost}
+                disabled={driveBusy}
+                onPress={() => void onListDrive()}
+              >
+                <Text style={styles.btnGhostText}>List folder</Text>
+              </Pressable>
+              <Pressable
+                style={styles.linkBtn}
+                onPress={() => void onDisconnectDrive()}
+              >
+                <Text style={styles.linkText}>Disconnect Google</Text>
+              </Pressable>
+              {driveFiles.map((f) => (
+                <View key={f.id} style={{ marginTop: 8, gap: 4 }}>
+                  <Text style={styles.mono}>{f.name}</Text>
+                  <Pressable onPress={() => void onDownloadDriveFile(f)}>
+                    <Text style={styles.linkText}>Download</Text>
+                  </Pressable>
+                </View>
+              ))}
+            </>
+          ) : (
+            <Pressable
+              style={styles.btn}
+              disabled={
+                driveBusy ||
+                !resolveDriveClientId(appSettings.driveOAuthClientId)
+              }
+              onPress={() => void onConnectDrive()}
+            >
+              <Text style={styles.btnText}>Connect Google Drive</Text>
+            </Pressable>
+          )}
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Prefer Drive uploads</Text>
+              <Text style={styles.muted}>
+                Highlight Drive actions on this tab (manual upload still
+                required)
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.driveUploadEnabled}
+              accessibilityLabel="Prefer Drive uploads"
+              onValueChange={(next) => {
+                void saveAppSettings({ driveUploadEnabled: next }).then(
+                  setAppSettings,
+                );
+              }}
+            />
+          </View>
+        </View>
+
+        {pendingFiles.length > 0 ? (
+          <View style={styles.card}>
+            <Text style={styles.h2}>Pending share</Text>
+            {pendingFiles.map((f) => (
+              <Text key={f.uri} style={styles.mono}>
+                {f.name} ({f.mimeType})
+              </Text>
+            ))}
+            <Pressable
+              style={styles.btn}
+              onPress={() => void sendPendingFiles()}
+            >
+              <Text style={styles.btnText}>Send when connected</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        <View style={styles.card}>
+          <Text style={styles.h2}>Notes</Text>
+          <Text style={styles.muted}>
+            Quick notes sync to your PC when connected
+            {connected ? "." : " (offline — will queue)."}
+          </Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Title"
+            placeholderTextColor={colors.placeholder}
+            value={noteTitle}
+            onChangeText={setNoteTitle}
+            onFocus={scrollOnFocus}
+          />
+          <TextInput
+            style={[styles.input, { minHeight: 72, textAlignVertical: "top" }]}
+            placeholder="Note"
+            placeholderTextColor={colors.placeholder}
+            value={noteBody}
+            onChangeText={setNoteBody}
+            multiline
+            onFocus={scrollOnFocus}
+          />
+          <Pressable style={styles.btn} onPress={() => void onSaveNote()}>
+            <Text style={styles.btnText}>
+              {editingNoteId ? "Update note" : "Save note"}
+            </Text>
+          </Pressable>
+          {editingNoteId ? (
+            <Pressable
+              style={styles.linkBtn}
+              onPress={() => {
+                setEditingNoteId(undefined);
+                setNoteTitle("");
+                setNoteBody("");
+              }}
+            >
+              <Text style={styles.linkText}>Cancel edit</Text>
+            </Pressable>
+          ) : null}
+          {notes.map((n) => (
+            <View key={n.id} style={{ marginTop: 10, gap: 4 }}>
+              <Text style={styles.mono}>{n.title}</Text>
+              <Text style={styles.muted} numberOfLines={3}>
+                {n.body || "(empty)"}
+              </Text>
+              <View style={{ flexDirection: "row", gap: 12 }}>
                 <Pressable
                   onPress={() => {
-                    const value = revealed[s.id];
-                    if (!value) return;
+                    setEditingNoteId(n.id);
+                    setNoteTitle(n.title);
+                    setNoteBody(n.body);
+                  }}
+                >
+                  <Text style={styles.linkText}>Edit</Text>
+                </Pressable>
+                <Pressable onPress={() => void removeNote(n.id)}>
+                  <Text style={styles.linkText}>Delete</Text>
+                </Pressable>
+              </View>
+            </View>
+          ))}
+          {notes.length === 0 ? (
+            <Text style={styles.muted}>No notes yet.</Text>
+          ) : null}
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.h2}>Secrets</Text>
+          <Text style={styles.muted}>
+            API keys and passwords — encrypted at rest, biometric unlock, syncs
+            ciphertext to PC.
+          </Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {vaultUnlocked ? (
+              <Pressable style={styles.btnGhost} onPress={lockSecrets}>
+                <Text style={styles.btnGhostText}>Lock</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                style={styles.btn}
+                onPress={() => void unlockSecrets()}
+              >
+                <Text style={styles.btnText}>Unlock</Text>
+              </Pressable>
+            )}
+            <Pressable
+              style={styles.btnGhost}
+              onPress={() => void enableSecretsVault()}
+            >
+              <Text style={styles.btnGhostText}>Enable vault</Text>
+            </Pressable>
+          </View>
+
+          {vaultUnlocked ? (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder="Label (e.g. OpenAI)"
+                placeholderTextColor={colors.placeholder}
+                value={secretLabel}
+                onChangeText={setSecretLabel}
+                onFocus={scrollOnFocus}
+              />
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {SECRET_KINDS.map((k) => (
+                  <Pressable
+                    key={k}
+                    style={secretKind === k ? styles.btn : styles.btnGhost}
+                    onPress={() => setSecretKind(k)}
+                  >
+                    <Text
+                      style={
+                        secretKind === k ? styles.btnText : styles.btnGhostText
+                      }
+                    >
+                      {k}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              <TextInput
+                style={styles.input}
+                placeholder="Secret value"
+                placeholderTextColor={colors.placeholder}
+                value={secretValue}
+                onChangeText={setSecretValue}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                onFocus={scrollOnFocus}
+              />
+              <Pressable style={styles.btn} onPress={() => void onSaveSecret()}>
+                <Text style={styles.btnText}>Save secret</Text>
+              </Pressable>
+            </>
+          ) : (
+            <Text style={styles.muted}>
+              Unlock to add or reveal secret values. Labels stay visible.
+            </Text>
+          )}
+
+          {secrets.map((s) => (
+            <View key={s.id} style={{ marginTop: 10, gap: 4 }}>
+              <Text style={styles.mono}>
+                {s.label} · {s.kind}
+              </Text>
+              {revealed[s.id] ? (
+                <Text style={styles.muted} selectable>
+                  {revealed[s.id]}
+                </Text>
+              ) : (
+                <Text style={styles.muted}>••••••••</Text>
+              )}
+              <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
+                <Pressable
+                  onPress={() => {
                     void (async () => {
-                      await Clipboard.setStringAsync(value);
-                      scheduleSecretClipboardClear(value, {
-                        read: () => Clipboard.getStringAsync(),
-                        write: async (next) => {
-                          await Clipboard.setStringAsync(next);
-                        },
-                      });
-                      Alert.alert(
-                        "Copied",
-                        `Clipboard clears in ${SECRET_CLIPBOARD_CLEAR_MS / 1000}s if unchanged.`,
-                      );
+                      try {
+                        const value = await revealSecret(s);
+                        setRevealed((prev) => ({ ...prev, [s.id]: value }));
+                      } catch (e) {
+                        Alert.alert("Secrets", String(e));
+                      }
                     })();
                   }}
                 >
-                  <Text style={styles.linkText}>Copy</Text>
+                  <Text style={styles.linkText}>Reveal</Text>
                 </Pressable>
-              ) : null}
-              <Pressable
-                onPress={() => {
-                  setRevealed((prev) => {
-                    const next = { ...prev };
-                    delete next[s.id];
-                    return next;
-                  });
-                  void removeSecret(s.id);
-                }}
-              >
-                <Text style={styles.linkText}>Delete</Text>
-              </Pressable>
+                {revealed[s.id] ? (
+                  <Pressable
+                    onPress={() => {
+                      const value = revealed[s.id];
+                      if (!value) return;
+                      void (async () => {
+                        await Clipboard.setStringAsync(value);
+                        scheduleSecretClipboardClear(value, {
+                          read: () => Clipboard.getStringAsync(),
+                          write: async (next) => {
+                            await Clipboard.setStringAsync(next);
+                          },
+                        });
+                        Alert.alert(
+                          "Copied",
+                          `Clipboard clears in ${SECRET_CLIPBOARD_CLEAR_MS / 1000}s if unchanged.`,
+                        );
+                      })();
+                    }}
+                  >
+                    <Text style={styles.linkText}>Copy</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  onPress={() => {
+                    setRevealed((prev) => {
+                      const next = { ...prev };
+                      delete next[s.id];
+                      return next;
+                    });
+                    void removeSecret(s.id);
+                  }}
+                >
+                  <Text style={styles.linkText}>Delete</Text>
+                </Pressable>
+              </View>
             </View>
-          </View>
-        ))}
-        {secrets.length === 0 ? (
-          <Text style={styles.muted}>No secrets yet.</Text>
-        ) : null}
-      </View>
-    </KeyboardScreen>
+          ))}
+          {secrets.length === 0 ? (
+            <Text style={styles.muted}>No secrets yet.</Text>
+          ) : null}
+        </View>
+      </KeyboardScreen>
+    </View>
   );
 }
