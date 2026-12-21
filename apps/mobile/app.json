@@ -80,6 +80,7 @@
       "expo-secure-store",
       "expo-status-bar",
       "expo-dev-client",
+      "expo-font",
       [
         "expo-notifications",
         {

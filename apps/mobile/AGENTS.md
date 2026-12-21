@@ -28,8 +28,9 @@ Run `bun lint` and `bun check` before declaring any task done.
 
 - This app uses a **manual tab bar**, not Expo Router file routes. Entry is
   [`App.tsx`](App.tsx) with [`src/components/TabBar.tsx`](src/components/TabBar.tsx)
-  and screens under [`src/screens/`](src/screens/) (`home`, `connection`,
-  `files`, `settings`). Keep non-screen code in `src/components`, `src/`, and
+  and screens under [`src/screens/`](src/screens/) (`home`, `files`,
+  `commands`, `connection`, plus contextual `settings` opened from the header
+  gear button). Keep non-screen code in `src/components`, `src/`, and
   `modules/`.
 - Do not add `src/app/` Expo Router trees unless the project deliberately
   migrates; Expo Router docs still apply if that migration happens later.

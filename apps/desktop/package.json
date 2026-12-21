@@ -12,6 +12,9 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@fontsource/commissioner": "^5.3.1",
+    "@fontsource/outfit": "^5.3.1",
+    "@fontsource/red-hat-mono": "^5.3.1",
     "@involvex/protocol": "workspace:*",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-autostart": "^2",
@@ -20,6 +23,7 @@
     "@tauri-apps/plugin-opener": "^2",
     "@tauri-apps/plugin-process": "^2",
     "@tauri-apps/plugin-updater": "^2",
+    "material-symbols": "^0.51.0",
     "qrcode": "^1.5.4",
     "react": "19.3.0",
     "react-dom": "19.3.0"

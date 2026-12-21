@@ -161,6 +161,7 @@ import {
   type StoredSecret,
 } from "./services/secretsStore";
 import { NotesVaultPanel } from "./components/NotesVaultPanel";
+import { ToggleSwitch } from "./components/ToggleSwitch";
 import "./App.css";
 
 type SyncFileInfo = {
@@ -254,15 +255,63 @@ function emptyDriveBrowser(): DriveBrowser {
 }
 
 const NAV_LABELS: Record<NavTab, string> = {
-  connection: "Connection",
   send: "Send",
+  connection: "Connection",
   files: "Files",
-  notes: "Notes",
+  notes: "Notes & Vault",
   commands: "Commands",
   keyboard: "Keyboard",
   history: "History",
   settings: "Settings",
 };
+
+const NAV_ICONS: Record<NavTab, string> = {
+  send: "send",
+  connection: "hub",
+  files: "folder_open",
+  notes: "lock",
+  commands: "terminal",
+  keyboard: "keyboard",
+  history: "history",
+  settings: "settings",
+};
+
+type RecentFileEvent = {
+  id: string;
+  name: string;
+  sizeBytes?: number;
+  direction: "in" | "out";
+  at: number;
+};
+
+type RecentFilter = "all" | "link" | "clip" | "file";
+
+function formatRelativeTime(at: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - at) / 1000));
+  if (diffSec < 60) return "just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
+
+function formatBytesCompact(bytes?: number): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function isHttpLink(text: string): boolean {
+  const trimmed = text.trim();
+  return /^https?:\/\/\S+$/i.test(trimmed);
+}
+
+function peerIconName(deviceType: string): string {
+  if (deviceType === "desktop") return "desktop_windows";
+  return "smartphone";
+}
 
 let toastSeq = 0;
 
@@ -335,6 +384,9 @@ export default function App() {
     "ime" | "a11y" | "none"
   >("none");
   const [tab, setTab] = useState<NavTab>("connection");
+  const autoSwitchedToSendRef = useRef(false);
+  const [recentFilter, setRecentFilter] = useState<RecentFilter>("all");
+  const [recentFiles, setRecentFiles] = useState<RecentFileEvent[]>([]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [defaultIncomingDir, setDefaultIncomingDir] = useState("");
   const [termuxCmd, setTermuxCmd] = useState("");
@@ -685,6 +737,15 @@ export default function App() {
             relativePath: file.relativePath ?? null,
           });
           log(`saved file → ${path}`);
+          setRecentFiles((prev) => [
+            {
+              id: `f-in-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+              name: file.name,
+              direction: "in",
+              at: Date.now(),
+            },
+            ...prev.slice(0, 19),
+          ]);
           toast(`Saved ${file.name}`, "ok");
         } catch (e) {
           log(`file save failed: ${String(e)}`);
@@ -1196,6 +1257,14 @@ export default function App() {
   useEffect(() => {
     if (!peerReachable) setActiveBattery(null);
   }, [peerReachable]);
+
+  useEffect(() => {
+    if (autoSwitchedToSendRef.current) return;
+    if (peers.length > 0) {
+      autoSwitchedToSendRef.current = true;
+      setTab((current) => (current === "connection" ? "send" : current));
+    }
+  }, [peers.length]);
 
   // Early ws-message queue so cold-start pair requests are not dropped.
   useEffect(() => {
@@ -2786,6 +2855,16 @@ export default function App() {
         data,
       });
       log(`sent file ${file.name} (${file.size} B)`);
+      setRecentFiles((prev) => [
+        {
+          id: `f-out-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+          name: file.name,
+          sizeBytes: file.size,
+          direction: "out",
+          at: Date.now(),
+        },
+        ...prev.slice(0, 19),
+      ]);
       toast(`Sent ${file.name}`, "ok");
     } catch (e) {
       log(`send file: ${String(e)}`);
@@ -3131,6 +3210,73 @@ export default function App() {
     defaultIncomingDir ||
     "Downloads/involvex-Sync";
 
+  const recentSyncs = useMemo(() => {
+    const items: Array<{
+      id: string;
+      kind: "link" | "clip" | "file";
+      label: string;
+      meta: string;
+      at: number;
+      copyText?: string;
+      entry?: ClipboardHistoryEntry;
+    }> = [];
+
+    for (const entry of history.slice(0, 12)) {
+      const link = entry.kind !== "image" && isHttpLink(entry.text);
+      const dirLabel =
+        entry.direction === "out"
+          ? `To ${peer?.name ?? "peer"}`
+          : `From ${peer?.name ?? "peer"}`;
+      items.push({
+        id: `h-${entry.id}`,
+        kind: link ? "link" : "clip",
+        label: entry.kind === "image" ? "[Image]" : entry.text,
+        meta: `${dirLabel} · ${formatRelativeTime(entry.ts)}`,
+        at: entry.ts,
+        copyText: entry.kind === "image" ? undefined : entry.text,
+        entry,
+      });
+    }
+
+    for (const fileEv of recentFiles) {
+      const sizeStr = formatBytesCompact(fileEv.sizeBytes);
+      items.push({
+        id: fileEv.id,
+        kind: "file",
+        label: fileEv.name,
+        meta: `${sizeStr ? `${sizeStr} · ` : ""}${fileEv.direction === "out" ? "Sent" : "Saved"} · ${formatRelativeTime(fileEv.at)}`,
+        at: fileEv.at,
+        copyText: fileEv.name,
+      });
+    }
+
+    return items
+      .sort((a, b) => b.at - a.at)
+      .filter((item) => recentFilter === "all" || item.kind === recentFilter)
+      .slice(0, 8);
+  }, [history, recentFiles, recentFilter, peer?.name]);
+
+  const themeOptions: ReadonlyArray<readonly [ThemePreference, string]> = [
+    ["system", "System"],
+    ["light", "Light"],
+    ["dark", "Dark"],
+    ["amoled", "AMOLED"],
+    ["hacker", "Hacker"],
+    ["monokai", "Monokai"],
+    ["github", "GitHub"],
+  ];
+
+  const desktopPeerStateFor = (deviceId: string): "lan" | "relay" | null => {
+    if (
+      sessionRef.current?.connIdFor(deviceId) !== undefined ||
+      (live && peer?.deviceId === deviceId)
+    ) {
+      return "lan";
+    }
+    if (relays.get(deviceId)?.isReady) return "relay";
+    return null;
+  };
+
   return (
     <div
       className={dropActive ? "app-shell drop-active" : "app-shell"}
@@ -3168,26 +3314,76 @@ export default function App() {
     >
       {dropActive ? (
         <div className="drop-overlay" aria-hidden>
-          <p>An Handy senden</p>
-          <span className="muted small">Datei oder Link loslassen</span>
+          <p>Send to phone</p>
+          <span className="muted small">Drop a file or link to send</span>
         </div>
       ) : null}
       <aside className="nav">
-        <p className="nav-brand">involvex</p>
-        <p className="nav-title">Sync</p>
-        {(Object.keys(NAV_LABELS) as NavTab[]).map((id) => (
-          <button
-            key={id}
-            type="button"
-            className={tab === id ? "active" : undefined}
-            onClick={() => setTab(id)}
-          >
-            {NAV_LABELS[id]}
-          </button>
-        ))}
+        <div className="nav-top">
+          <div className="nav-brand-block">
+            <div className="nav-brand-row">
+              <span
+                className="material-symbols-outlined ms-24 filled text-primary"
+                aria-hidden
+              >
+                sync_lock
+              </span>
+              <span className="nav-title">involvex-sync</span>
+            </div>
+            <div className="nav-crypto-badge">
+              <span
+                className="material-symbols-outlined ms-14 text-primary"
+                aria-hidden
+              >
+                verified_user
+              </span>
+              <span>E2E · X25519</span>
+            </div>
+          </div>
+
+          <nav aria-label="Desktop navigation" className="nav-links">
+            {(Object.keys(NAV_LABELS) as NavTab[]).map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-current={tab === id ? "page" : undefined}
+                className={`nav-item${tab === id ? " active" : ""}`}
+                onClick={() => setTab(id)}
+              >
+                <span
+                  className={`material-symbols-outlined${tab === id ? " filled" : ""}`}
+                  aria-hidden
+                >
+                  {NAV_ICONS[id]}
+                </span>
+                <span>{NAV_LABELS[id]}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        <div className="nav-daemon-card">
+          <div className="nav-daemon-row">
+            <span className="nav-daemon-label">LAN listener</span>
+            <span
+              className={`nav-daemon-state${lan?.status.listening ? "" : " warn"}`}
+            >
+              {lan?.status.listening ? "Live" : "Starting"}
+            </span>
+          </div>
+          <span className="nav-daemon-addr">
+            {lan?.ip ? `${lan.ip}:${lan.port}` : "Waiting for socket…"}
+          </span>
+        </div>
       </aside>
 
       <div className="main">
+        <input
+          ref={fileInputRef}
+          type="file"
+          style={{ display: "none" }}
+          onChange={(e) => void onPickAndSendFile(e)}
+        />
         <div className="toasts" aria-live="polite">
           {toasts.map((t) => (
             <div key={t.id} className={`toast ${t.kind}`}>
@@ -3197,41 +3393,106 @@ export default function App() {
         </div>
 
         <header className="topbar">
-          <h1>{NAV_LABELS[tab]}</h1>
-          <div className="status-strip">
-            <span className={`pill ${lan?.status.listening ? "live" : "warn"}`}>
-              <span className="dot" />
-              {lan?.status.listening ? "LAN up" : "LAN…"}
-              {lan?.ip ? ` · ${lan.ip}:${lan.port}` : ""}
-            </span>
-            <span className={`pill ${peerReachable ? "live" : ""}`}>
-              <span className="dot" />
-              {activePeerPath === "lan"
-                ? `Live · ${lan?.status.peerAddr ?? peer?.name}`
-                : activePeerPath === "relay"
-                  ? `Relay · ${peer?.name ?? "peer"}`
-                  : peers.length > 1
-                    ? `${peers.length} devices · offline`
-                    : peer
-                      ? "Paired · offline"
-                      : "No peer"}
-            </span>
-            {peerReachable && activeRttMs != null ? (
-              <span className={`pill ${activeRttMs < 200 ? "live" : "warn"}`}>
-                RTT {activeRttMs} ms · {activePeerPath}
-              </span>
-            ) : activePeerPath === "relay" ? (
-              <span className="pill live">via relay</span>
-            ) : null}
-            {activeBattery ? (
-              <span
-                className={`pill ${activeBattery.batteryPercent <= 20 && !activeBattery.charging ? "warn" : "live"}`}
-              >
-                {activeBattery.batteryPercent}%
-                {activeBattery.charging ? " charging" : ""}
-              </span>
+          <div className="topbar-title-group">
+            <h1>{tab === "send" ? "Send to phone" : NAV_LABELS[tab]}</h1>
+            {tab === "send" ? (
+              <p className="topbar-subtitle">
+                Push links, clipboard text, or files over encrypted LAN or
+                Cloudflare relay.
+              </p>
+            ) : tab === "settings" ? (
+              <p className="topbar-subtitle mono-line">
+                Version {appVersion || "…"} · {updateStatus}
+                {import.meta.env.DEV ? " (dev)" : ""}
+              </p>
             ) : null}
           </div>
+
+          {tab === "send" && peers.length > 0 ? (
+            <div className="status-strip" aria-label="Active peer switcher">
+              {peers.map((p) => {
+                const isActive = p.deviceId === peer?.deviceId;
+                const path = desktopPeerStateFor(p.deviceId);
+                return (
+                  <button
+                    key={p.deviceId}
+                    type="button"
+                    aria-pressed={isActive}
+                    className={`peer-chip${isActive ? " active" : ""}`}
+                    onClick={() => setActivePeerId(p.deviceId)}
+                  >
+                    <span
+                      className={`material-symbols-outlined ms-16${
+                        !isActive && path === "relay" ? " text-secondary" : ""
+                      }`}
+                      aria-hidden
+                    >
+                      {peerIconName(p.deviceType)}
+                    </span>
+                    <span>
+                      {p.name}
+                      {path ? ` · ${path === "lan" ? "LAN" : "Relay"}` : ""}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : tab === "settings" ? (
+            <button
+              type="button"
+              className="ghost"
+              disabled={updateBusy || import.meta.env.DEV}
+              onClick={() => void runUpdateCheck()}
+              title={
+                import.meta.env.DEV
+                  ? "Updates only run in packaged builds"
+                  : "Check GitHub Releases for a newer build"
+              }
+            >
+              <span
+                className="material-symbols-outlined ms-18 text-primary"
+                aria-hidden
+              >
+                system_update_alt
+              </span>
+              {updateBusy ? "Checking…" : "Check for updates"}
+            </button>
+          ) : (
+            <div className="status-strip">
+              <span
+                className={`pill ${lan?.status.listening ? "live" : "warn"}`}
+              >
+                <span className="dot" />
+                {lan?.status.listening ? "LAN up" : "LAN…"}
+                {lan?.ip ? ` · ${lan.ip}:${lan.port}` : ""}
+              </span>
+              <span className={`pill ${peerReachable ? "live" : ""}`}>
+                <span className="dot" />
+                {activePeerPath === "lan"
+                  ? `Live · ${lan?.status.peerAddr ?? peer?.name}`
+                  : activePeerPath === "relay"
+                    ? `Relay · ${peer?.name ?? "peer"}`
+                    : peers.length > 1
+                      ? `${peers.length} devices · offline`
+                      : peer
+                        ? "Paired · offline"
+                        : "No peer"}
+              </span>
+              {peerReachable && activeRttMs != null ? (
+                <span className={`pill ${activeRttMs < 200 ? "live" : "warn"}`}>
+                  {activeRttMs}ms · {activePeerPath}
+                </span>
+              ) : null}
+              {activeBattery ? (
+                <span
+                  className={`pill ${activeBattery.batteryPercent <= 20 && !activeBattery.charging ? "warn" : "live"}`}
+                >
+                  {activeBattery.batteryPercent}%
+                  {activeBattery.charging ? " charging" : ""}
+                </span>
+              ) : null}
+            </div>
+          )}
         </header>
 
         {pendingPair ? (
@@ -3420,55 +3681,322 @@ export default function App() {
         ) : null}
 
         {tab === "send" ? (
-          <article className="card">
-            <h2>Send to phone</h2>
-            {!live ? <p className="hint">{offlineHint}</p> : null}
-            <label className="stack">
-              URL
-              <input
-                value={sendUrl}
-                onChange={(e) => setSendUrl(e.target.value)}
-                placeholder="https://…"
-                disabled={!live && !relayEnabled}
-              />
-            </label>
-            <div className="row">
-              <button
-                type="button"
-                disabled={!live && !relayEnabled}
-                onClick={() => void onSendLinkRelayAware()}
-              >
-                Send link
-              </button>
-              <button
-                type="button"
-                disabled={!canSend}
-                onClick={() => void onSendClipboard()}
-              >
-                Send clipboard
-              </button>
-              <button
-                type="button"
-                disabled={!live}
-                onClick={() => void onFindPhone()}
-              >
-                Find phone
-              </button>
-              <button
-                type="button"
-                className="ghost"
-                disabled={screenshotBusy}
-                onClick={() => void onScreenshot()}
-                title="adb screencap → PC clipboard (USB debugging)"
-              >
-                {screenshotBusy ? "Capturing…" : "Screenshot"}
-              </button>
+          <div className="workspace-grid">
+            <div className="col-7">
+              <article className="card">
+                <div className="card-header">
+                  <h2>Quick send</h2>
+                  <span className="target-badge">
+                    {peer ? `→ ${peer.name}` : "No active peer"}
+                  </span>
+                </div>
+                {!live && !relayEnabled ? (
+                  <p className="hint">{offlineHint}</p>
+                ) : null}
+                <input
+                  value={sendUrl}
+                  onChange={(e) => setSendUrl(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (live || relayEnabled)) {
+                      void onSendLinkRelayAware();
+                    }
+                  }}
+                  placeholder={
+                    peer
+                      ? `https://… or paste a link to open on ${peer.name}`
+                      : "https://… or paste a link to send"
+                  }
+                  aria-label="URL to send"
+                  disabled={!live && !relayEnabled}
+                />
+                <div className="drop-zone">
+                  <div className="drop-zone-left">
+                    <span
+                      className="material-symbols-outlined text-primary"
+                      aria-hidden
+                    >
+                      upload_file
+                    </span>
+                    <span className="muted small">
+                      Drop files or .url shortcuts here to send immediately
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="ghost btn-sm"
+                    disabled={!live && !relayEnabled}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    Browse
+                  </button>
+                </div>
+                <div className="row-between">
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="ghost"
+                      disabled={!canSend}
+                      onClick={() => void onSendClipboard()}
+                    >
+                      <span
+                        className="material-symbols-outlined ms-18"
+                        aria-hidden
+                      >
+                        content_paste_go
+                      </span>
+                      Send clipboard
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      disabled={!live}
+                      onClick={() => void onFindPhone()}
+                    >
+                      <span
+                        className="material-symbols-outlined ms-18 text-secondary"
+                        aria-hidden
+                      >
+                        notifications_active
+                      </span>
+                      Find phone
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      disabled={screenshotBusy}
+                      onClick={() => void onScreenshot()}
+                      title="adb screencap → PC clipboard (USB debugging)"
+                    >
+                      <span
+                        className="material-symbols-outlined ms-18"
+                        aria-hidden
+                      >
+                        screenshot
+                      </span>
+                      {screenshotBusy ? "Capturing…" : "Screenshot"}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!live && !relayEnabled}
+                    onClick={() => void onSendLinkRelayAware()}
+                  >
+                    <span
+                      className="material-symbols-outlined ms-18"
+                      aria-hidden
+                    >
+                      send
+                    </span>
+                    Send link
+                  </button>
+                </div>
+              </article>
+
+              <section aria-label="Recent syncs" className="section-block">
+                <div className="row-between">
+                  <h2 className="section-title">Recent syncs</h2>
+                  <div className="filter-row">
+                    {(
+                      [
+                        ["all", "All"],
+                        ["link", "Links"],
+                        ["clip", "Clips"],
+                        ["file", "Files"],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={recentFilter === id}
+                        className={`filter-chip${recentFilter === id ? " active" : ""}`}
+                        onClick={() => setRecentFilter(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {recentSyncs.length === 0 ? (
+                  <article className="card">
+                    <p className="muted small">No recent syncs yet.</p>
+                  </article>
+                ) : (
+                  <ul className="recent-list">
+                    {recentSyncs.map((item) => (
+                      <li key={item.id}>
+                        <div className="recent-left">
+                          <span
+                            className={`material-symbols-outlined${
+                              item.kind === "file"
+                                ? " text-secondary"
+                                : " text-primary"
+                            }`}
+                            aria-hidden
+                          >
+                            {item.kind === "link"
+                              ? "link"
+                              : item.kind === "file"
+                                ? "description"
+                                : "content_paste"}
+                          </span>
+                          <div className="recent-text">
+                            <span
+                              className={`recent-primary${
+                                item.kind === "clip" ? " mono" : ""
+                              }`}
+                            >
+                              {item.label}
+                            </span>
+                            <span className="recent-meta">{item.meta}</span>
+                          </div>
+                        </div>
+                        {item.entry ? (
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            aria-label="Copy entry"
+                            onClick={() => {
+                              if (item.entry) void copyHistoryEntry(item.entry);
+                            }}
+                          >
+                            <span
+                              className="material-symbols-outlined ms-18"
+                              aria-hidden
+                            >
+                              content_copy
+                            </span>
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
             </div>
-            <p className="muted small">
-              Screenshot uses ADB (like scrcpy) — phone needs USB/Wi‑Fi
-              debugging; image goes to the PC clipboard.
-            </p>
-          </article>
+
+            <div className="col-5">
+              <article className="card">
+                <div className="card-header">
+                  <div className="row" style={{ flexWrap: "nowrap" }}>
+                    <div className="peer-avatar">
+                      <span className="material-symbols-outlined" aria-hidden>
+                        {peer ? peerIconName(peer.deviceType) : "devices"}
+                      </span>
+                    </div>
+                    <div className="recent-text">
+                      <h2>{peer?.name ?? "No peer paired"}</h2>
+                      <span
+                        className={`kv-val${
+                          activePeerPath === "lan"
+                            ? " live"
+                            : activePeerPath === "relay"
+                              ? " warn"
+                              : ""
+                        }`}
+                      >
+                        {activePeerPath === "lan"
+                          ? `LAN${activeRttMs != null ? ` · ${activeRttMs}ms` : ""} · X25519`
+                          : activePeerPath === "relay"
+                            ? `Relay${activeRttMs != null ? ` · ${activeRttMs}ms` : ""} · X25519`
+                            : peer
+                              ? "Offline"
+                              : "Pair in Connection"}
+                      </span>
+                    </div>
+                  </div>
+                  {activeBattery ? (
+                    <span className="kv-val">
+                      {activeBattery.batteryPercent}%
+                      {activeBattery.charging ? " · Charging" : ""}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="peer-health-grid">
+                  <button
+                    type="button"
+                    className={`action-tile${mirrorRunning ? " active" : ""}`}
+                    disabled={mirrorBusy}
+                    onClick={() =>
+                      void (mirrorRunning ? onStopMirror() : onStartMirror())
+                    }
+                  >
+                    <span
+                      className={`material-symbols-outlined${
+                        mirrorRunning ? "" : " text-primary"
+                      }`}
+                      aria-hidden
+                    >
+                      cast
+                    </span>
+                    <span className="action-tile-title">
+                      {mirrorRunning ? "Stop mirror" : "Start mirror"}
+                    </span>
+                    <span className="action-tile-meta">scrcpy · ADB</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`action-tile${
+                      phoneScreenStream?.listening ? " active" : ""
+                    }`}
+                    disabled={!phoneScreenStream?.listening}
+                    onClick={() => void onOpenPhoneScreenStream()}
+                  >
+                    <span
+                      className={`material-symbols-outlined${
+                        phoneScreenStream?.listening ? "" : " text-primary"
+                      }`}
+                      aria-hidden
+                    >
+                      live_tv
+                    </span>
+                    <span className="action-tile-title">Screen stream</span>
+                    <span className="action-tile-meta">
+                      {phoneScreenStream?.listening
+                        ? `LAN · :${phoneScreenStream.port}`
+                        : "Idle · :17393"}
+                    </span>
+                  </button>
+                </div>
+              </article>
+
+              <article className="card">
+                <h2>Transports &amp; CLI</h2>
+                <div className="kv-list">
+                  <div className="kv-row">
+                    <span className="kv-label">Cloudflare relay</span>
+                    <span
+                      className={`kv-val${
+                        relayEnabled && relayStatus !== "off" ? " live" : ""
+                      }`}
+                    >
+                      {relayEnabled ? relayStatus : "Off"}
+                    </span>
+                  </div>
+                  <div className="kv-row">
+                    <span className="kv-label">Loopback control API</span>
+                    <span className="kv-val">127.0.0.1:17392</span>
+                  </div>
+                  <div className="kv-row">
+                    <span className="kv-label">Folder sync → Drive</span>
+                    <span
+                      className={`kv-val${
+                        driveSyncStatus.startsWith("error")
+                          ? " warn"
+                          : driveSyncStatus === "off"
+                            ? ""
+                            : " live"
+                      }`}
+                    >
+                      {driveSyncStatus}
+                    </span>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </div>
         ) : null}
 
         {tab === "files" ? (
@@ -3478,12 +4006,6 @@ export default function App() {
             <p className="muted small">
               Incoming saves to <code>{incomingDirDisplay}</code>
             </p>
-            <input
-              ref={fileInputRef}
-              type="file"
-              style={{ display: "none" }}
-              onChange={(e) => void onPickAndSendFile(e)}
-            />
             <div className="row">
               <button
                 type="button"
@@ -4393,67 +4915,42 @@ export default function App() {
         ) : null}
 
         {tab === "settings" ? (
-          <div className="panel-grid">
-            <article className="card">
-              <h2>Settings</h2>
-              <p className="muted small">
-                Version {appVersion || "…"}
-                {import.meta.env.DEV ? " (dev — auto-update off)" : ""}
-              </p>
-              <p className="muted small">Update: {updateStatus}</p>
-              <div className="row">
-                <button
-                  type="button"
-                  className="ghost"
-                  disabled={updateBusy || import.meta.env.DEV}
-                  onClick={() => void runUpdateCheck()}
-                  title={
-                    import.meta.env.DEV
-                      ? "Updates only run in packaged builds"
-                      : "Check GitHub Releases for a newer build"
-                  }
-                >
-                  {updateBusy ? "Checking…" : "Check for updates"}
-                </button>
-              </div>
-              <hr className="divider" />
-              <p className="muted small">Appearance</p>
-              <div className="theme-row">
-                {(
-                  [
-                    ["system", "System"],
-                    ["light", "Light"],
-                    ["dark", "Dark"],
-                    ["amoled", "AMOLED"],
-                    ["hacker", "Hacker"],
-                    ["monokai", "Monokai"],
-                    ["github", "GitHub"],
-                  ] as const satisfies ReadonlyArray<
-                    readonly [ThemePreference, string]
-                  >
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={settings.theme === id ? "active" : "ghost"}
-                    onClick={() => {
-                      const next = saveSettings({ theme: id });
-                      setSettings(next);
-                      log(`theme → ${id}`);
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <label className="check">
-                <input
-                  type="checkbox"
+          <div className="workspace-grid">
+            <div className="col-7">
+              <article className="card">
+                <div className="stack gap-xs">
+                  <h2>Appearance</h2>
+                  <p className="muted small">
+                    Choose the color palette for the Windows desktop window.
+                  </p>
+                </div>
+                <div className="theme-row">
+                  {themeOptions.map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={settings.theme === id}
+                      className={settings.theme === id ? "active" : "ghost"}
+                      onClick={() => {
+                        const next = saveSettings({ theme: id });
+                        setSettings(next);
+                        log(`theme → ${id}`);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </article>
+
+              <article className="card">
+                <h2>Clipboard &amp; history</h2>
+                <ToggleSwitch
                   checked={settings.autoClipboardSync}
-                  onChange={(e) => {
-                    const next = saveSettings({
-                      autoClipboardSync: e.target.checked,
-                    });
+                  label="Auto sync clipboard"
+                  description="Automatically forward new OS clipboard entries to active peer"
+                  onChange={(val) => {
+                    const next = saveSettings({ autoClipboardSync: val });
                     setSettings(next);
                     log(
                       next.autoClipboardSync
@@ -4462,37 +4959,13 @@ export default function App() {
                     );
                   }}
                 />
-                Auto sync clipboard
-              </label>
-              <label>
-                History retention
-                <select
-                  value={settings.clipboardHistoryMax}
-                  onChange={(e) => {
-                    const max = parseClipboardHistoryMax(
-                      Number(e.target.value),
-                    );
-                    setClipboardHistoryMax(max);
-                    const next = saveSettings({ clipboardHistoryMax: max });
-                    setSettings(next);
-                    setHistory(loadClipboardHistory());
-                    log(`clipboard history max → ${max}`);
-                  }}
-                >
-                  <option value={10}>10 entries</option>
-                  <option value={25}>25 entries</option>
-                  <option value={50}>50 entries</option>
-                </select>
-              </label>
-              <label className="check">
-                <input
-                  type="checkbox"
+                <ToggleSwitch
                   checked={settings.autoClipboardImages}
                   disabled={!settings.autoClipboardSync}
-                  onChange={(e) => {
-                    const next = saveSettings({
-                      autoClipboardImages: e.target.checked,
-                    });
+                  label="Include images / screenshots"
+                  description="Phone must also enable auto sync. Images stay under 2 MiB."
+                  onChange={(val) => {
+                    const next = saveSettings({ autoClipboardImages: val });
                     setSettings(next);
                     log(
                       next.autoClipboardImages
@@ -4501,37 +4974,38 @@ export default function App() {
                     );
                   }}
                 />
-                Include images / screenshots
-              </label>
-              <p className="muted small">
-                Phone must also enable auto sync. Images stay under 2 MiB.
-              </p>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={settings.showPhoneNotifications}
-                  onChange={(e) => {
-                    const next = saveSettings({
-                      showPhoneNotifications: e.target.checked,
-                    });
-                    setSettings(next);
-                    log(
-                      next.showPhoneNotifications
-                        ? "phone notifications on"
-                        : "phone notifications off",
-                    );
-                  }}
-                />
-                Show phone notifications
-              </label>
-              <label className="check">
-                <input
-                  type="checkbox"
+                <div className="setting-row">
+                  <span className="setting-label">History retention</span>
+                  <select
+                    className="compact-select"
+                    aria-label="History retention"
+                    value={settings.clipboardHistoryMax}
+                    onChange={(e) => {
+                      const max = parseClipboardHistoryMax(
+                        Number(e.target.value),
+                      );
+                      setClipboardHistoryMax(max);
+                      const next = saveSettings({ clipboardHistoryMax: max });
+                      setSettings(next);
+                      setHistory(loadClipboardHistory());
+                      log(`clipboard history max → ${max}`);
+                    }}
+                  >
+                    <option value={10}>10 entries</option>
+                    <option value={25}>25 entries</option>
+                    <option value={50}>50 entries</option>
+                  </select>
+                </div>
+              </article>
+
+              <article className="card">
+                <h2>Remote permissions</h2>
+                <ToggleSwitch
                   checked={settings.sendKeysToPhone}
-                  onChange={(e) => {
-                    const next = saveSettings({
-                      sendKeysToPhone: e.target.checked,
-                    });
+                  label="Send keys to phone"
+                  description="Allow sending keyboard input from Desktop to active phone"
+                  onChange={(val) => {
+                    const next = saveSettings({ sendKeysToPhone: val });
                     setSettings(next);
                     log(
                       next.sendKeysToPhone
@@ -4540,16 +5014,12 @@ export default function App() {
                     );
                   }}
                 />
-                Send keys to phone
-              </label>
-              <label className="check">
-                <input
-                  type="checkbox"
+                <ToggleSwitch
                   checked={settings.allowRemotePwsh}
-                  onChange={(e) => {
-                    const next = saveSettings({
-                      allowRemotePwsh: e.target.checked,
-                    });
+                  label="Allow remote PowerShell from phone"
+                  description="Opt-in gate for phone → PC PowerShell execution"
+                  onChange={(val) => {
+                    const next = saveSettings({ allowRemotePwsh: val });
                     setSettings(next);
                     log(
                       next.allowRemotePwsh
@@ -4564,15 +5034,13 @@ export default function App() {
                     );
                   }}
                 />
-                Allow remote PowerShell from phone
-              </label>
-              <label className="check">
-                <input
-                  type="checkbox"
+                <ToggleSwitch
                   checked={settings.allowRemoteAdbScreencap}
-                  onChange={(e) => {
+                  label="Allow phone to request ADB screenshot"
+                  description="Runs local adb screencap and returns image via clipboard sync"
+                  onChange={(val) => {
                     const next = saveSettings({
-                      allowRemoteAdbScreencap: e.target.checked,
+                      allowRemoteAdbScreencap: val,
                     });
                     setSettings(next);
                     log(
@@ -4582,162 +5050,225 @@ export default function App() {
                     );
                   }}
                 />
-                Allow phone to request ADB screenshot (local)
-              </label>
-              <p className="muted small">ADB / Mirror</p>
-              <label className="stack">
-                scrcpy path
-                <input
-                  value={settings.scrcpyPath}
-                  onChange={(e) => {
-                    const next = saveSettings({ scrcpyPath: e.target.value });
-                    setSettings(next);
-                  }}
-                  placeholder="Empty = PATH / Escrcpy bundle / ESCRCPY_SCRCPY"
-                />
-              </label>
-              <label className="stack">
-                Escrcpy.exe path
-                <input
-                  value={settings.escrcpyExePath}
-                  onChange={(e) => {
-                    const next = saveSettings({
-                      escrcpyExePath: e.target.value,
-                    });
-                    setSettings(next);
-                  }}
-                  placeholder="Empty = PATH / common install dirs"
-                />
-              </label>
-              <label className="stack">
-                scrcpy extra args
-                <input
-                  value={settings.scrcpyExtraArgs}
-                  onChange={(e) => {
-                    const next = saveSettings({
-                      scrcpyExtraArgs: e.target.value,
-                    });
-                    setSettings(next);
-                  }}
-                  placeholder="--max-size=1024 --no-audio"
-                />
-              </label>
-              <label className="stack">
-                Incoming files folder
-                <input
-                  value={settings.incomingFilesDir}
-                  onChange={(e) => {
-                    const next = saveSettings({
-                      incomingFilesDir: e.target.value,
-                    });
-                    setSettings(next);
-                  }}
-                  placeholder={defaultIncomingDir || "Downloads/involvex-Sync"}
-                />
-              </label>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={settings.folderSyncEnabled}
-                  onChange={(e) => {
-                    const next = saveSettings({
-                      folderSyncEnabled: e.target.checked,
-                    });
-                    setSettings(next);
-                  }}
-                />
-                Folder sync (PC → phone)
-              </label>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={settings.driveSyncEnabled}
-                  onChange={(e) => {
-                    const next = saveSettings({
-                      driveSyncEnabled: e.target.checked,
-                    });
-                    setSettings(next);
-                  }}
-                />
-                Folder sync (PC → Google Drive via gws)
-              </label>
-              <label className="stack">
-                Outbound sync folder
-                <input
-                  value={settings.folderSyncDir}
-                  onChange={(e) => {
-                    const next = saveSettings({
-                      folderSyncDir: e.target.value,
-                    });
-                    setSettings(next);
-                  }}
-                  placeholder="I:\Downloads\Involvex-Sync"
-                />
-              </label>
-              <label className="stack">
-                Drive folder ID
-                <input
-                  value={settings.driveSyncFolderId}
-                  onChange={(e) => {
-                    const next = saveSettings({
-                      driveSyncFolderId: e.target.value,
-                    });
-                    setSettings(next);
-                  }}
-                  onBlur={(e) => {
-                    const id = normalizeDriveFolderId(e.target.value);
-                    setSettings(saveSettings({ driveSyncFolderId: id }));
-                  }}
-                  placeholder="Empty = My Drive root"
-                />
-              </label>
-              <p className="muted small">
-                Leave incoming blank for default:{" "}
-                {defaultIncomingDir || "Downloads/involvex-Sync"}. Close or
-                minimize hides to the tray (tray menu: Open, Send clipboard,
-                Quit). Pair requests always notify. Drive sync needs{" "}
-                <code>gws</code> on PATH.
-              </p>
-            </article>
+              </article>
 
-            <article className="card">
-              <h2>LAN comfort + away</h2>
-              <div className="row">
-                <button type="button" onClick={() => void onFirewall()}>
-                  Allow port on private firewall
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void enableAutostart()
-                      .then(() => {
-                        log("autostart enabled");
-                        toast("Autostart enabled", "ok");
-                      })
-                      .catch((e) => {
-                        log(`autostart: ${String(e)}`);
-                        toast(`Autostart: ${String(e)}`, "err");
-                      });
+              <article className="card">
+                <h2>Folder sync &amp; Drive</h2>
+                <ToggleSwitch
+                  checked={settings.folderSyncEnabled}
+                  label="Folder sync (PC → phone)"
+                  description="Watch outbound folder and push new files to active peer"
+                  onChange={(val) => {
+                    const next = saveSettings({ folderSyncEnabled: val });
+                    setSettings(next);
                   }}
-                >
-                  Enable autostart
-                </button>
-                <button type="button" className="ghost" onClick={onRelayToggle}>
-                  {relayEnabled ? "Stop relay" : "Connect Cloudflare relay"}
-                </button>
-              </div>
-              {firewallMsg ? <p className="small">{firewallMsg}</p> : null}
-              <p className="muted small">Relay: {relayStatus}</p>
-              <p className="muted small">
-                Prefer LAN for large files. Relay stays on across restarts when
-                enabled (one room per paired device). Mirror uses local
-                ADB/scrcpy — not the relay. PC↔PC stays relay-only.
-              </p>
-              <p className="muted small">
-                mDNS advertises <code>_invxconnect._tcp.local</code>. Relay is
-                for away-from-home — not for first-time LAN pair.
-              </p>
-            </article>
+                />
+                <ToggleSwitch
+                  checked={settings.driveSyncEnabled}
+                  label="Folder sync (PC → Google Drive via gws)"
+                  description="Requires gws CLI on PATH"
+                  onChange={(val) => {
+                    const next = saveSettings({ driveSyncEnabled: val });
+                    setSettings(next);
+                  }}
+                />
+                <label className="stack">
+                  Outbound sync folder
+                  <input
+                    value={settings.folderSyncDir}
+                    onChange={(e) => {
+                      const next = saveSettings({
+                        folderSyncDir: e.target.value,
+                      });
+                      setSettings(next);
+                    }}
+                    placeholder="I:\Downloads\Involvex-Sync"
+                  />
+                </label>
+                <label className="stack">
+                  Drive folder ID
+                  <input
+                    value={settings.driveSyncFolderId}
+                    onChange={(e) => {
+                      const next = saveSettings({
+                        driveSyncFolderId: e.target.value,
+                      });
+                      setSettings(next);
+                    }}
+                    onBlur={(e) => {
+                      const id = normalizeDriveFolderId(e.target.value);
+                      setSettings(saveSettings({ driveSyncFolderId: id }));
+                    }}
+                    placeholder="Empty = My Drive root"
+                  />
+                </label>
+              </article>
+            </div>
+
+            <div className="col-5">
+              <article className="card">
+                <h2>System &amp; tray</h2>
+                <ToggleSwitch
+                  checked={settings.showPhoneNotifications}
+                  label="Show phone notifications"
+                  description="Display mirrored Android alerts as Windows toasts"
+                  onChange={(val) => {
+                    const next = saveSettings({
+                      showPhoneNotifications: val,
+                    });
+                    setSettings(next);
+                    log(
+                      next.showPhoneNotifications
+                        ? "phone notifications on"
+                        : "phone notifications off",
+                    );
+                  }}
+                />
+                <div className="kv-list">
+                  <div className="kv-row">
+                    <span className="kv-label">Tray behavior</span>
+                    <span className="kv-val">Close hides to tray</span>
+                  </div>
+                </div>
+                <div className="row">
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => {
+                      void enableAutostart()
+                        .then(() => {
+                          log("autostart enabled");
+                          toast("Autostart enabled", "ok");
+                        })
+                        .catch((e) => {
+                          log(`autostart: ${String(e)}`);
+                          toast(`Autostart: ${String(e)}`, "err");
+                        });
+                    }}
+                  >
+                    Enable autostart
+                  </button>
+                </div>
+              </article>
+
+              <article className="card">
+                <h2>Paths &amp; ADB</h2>
+                <div className="kv-list">
+                  <div className="kv-row stacked">
+                    <span className="kv-sublabel">Incoming folder</span>
+                    <span className="kv-val">{incomingDirDisplay}</span>
+                  </div>
+                  <div className="kv-row">
+                    <span className="kv-label">ADB device serial</span>
+                    <span className="kv-val live">
+                      {settings.adbSerial || "Auto-detect"}
+                    </span>
+                  </div>
+                  <div className="kv-row">
+                    <span className="kv-label">scrcpy binary</span>
+                    <span className="kv-val">
+                      {settings.scrcpyPath.trim() || "PATH (scrcpy)"}
+                    </span>
+                  </div>
+                </div>
+                <hr className="divider" />
+                <label className="stack">
+                  Incoming files folder
+                  <input
+                    value={settings.incomingFilesDir}
+                    onChange={(e) => {
+                      const next = saveSettings({
+                        incomingFilesDir: e.target.value,
+                      });
+                      setSettings(next);
+                    }}
+                    placeholder={
+                      defaultIncomingDir || "Downloads/involvex-Sync"
+                    }
+                  />
+                </label>
+                <label className="stack">
+                  scrcpy path
+                  <input
+                    value={settings.scrcpyPath}
+                    onChange={(e) => {
+                      const next = saveSettings({ scrcpyPath: e.target.value });
+                      setSettings(next);
+                    }}
+                    placeholder="Empty = PATH / Escrcpy bundle / ESCRCPY_SCRCPY"
+                  />
+                </label>
+                <label className="stack">
+                  Escrcpy.exe path
+                  <input
+                    value={settings.escrcpyExePath}
+                    onChange={(e) => {
+                      const next = saveSettings({
+                        escrcpyExePath: e.target.value,
+                      });
+                      setSettings(next);
+                    }}
+                    placeholder="Empty = PATH / common install dirs"
+                  />
+                </label>
+                <label className="stack">
+                  scrcpy extra args
+                  <input
+                    value={settings.scrcpyExtraArgs}
+                    onChange={(e) => {
+                      const next = saveSettings({
+                        scrcpyExtraArgs: e.target.value,
+                      });
+                      setSettings(next);
+                    }}
+                    placeholder="--max-size=1024 --no-audio"
+                  />
+                </label>
+              </article>
+
+              <article className="card">
+                <h2>LAN comfort &amp; relay</h2>
+                <div className="kv-list">
+                  <div className="kv-row">
+                    <span className="kv-label">Relay status</span>
+                    <span
+                      className={`kv-val${
+                        relayEnabled && relayStatus !== "off" ? " live" : ""
+                      }`}
+                    >
+                      {relayEnabled ? relayStatus : "Off"}
+                    </span>
+                  </div>
+                  <div className="kv-row">
+                    <span className="kv-label">mDNS service</span>
+                    <span className="kv-val">_invxconnect._tcp.local</span>
+                  </div>
+                </div>
+                <div className="row">
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => void onFirewall()}
+                  >
+                    Allow port on firewall
+                  </button>
+                  <button
+                    type="button"
+                    className={relayEnabled ? "ghost" : undefined}
+                    onClick={onRelayToggle}
+                  >
+                    {relayEnabled ? "Stop relay" : "Connect relay"}
+                  </button>
+                </div>
+                {firewallMsg ? (
+                  <p className="muted small">{firewallMsg}</p>
+                ) : null}
+                <p className="muted small">
+                  Prefer LAN for large files. Mirror uses local ADB/scrcpy — not
+                  the relay. PC↔PC stays relay-only.
+                </p>
+              </article>
+            </div>
           </div>
         ) : null}
 

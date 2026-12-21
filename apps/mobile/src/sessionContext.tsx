@@ -307,6 +307,9 @@ export type SessionContextValue = {
   onConnectPeer: (deviceId: string) => void;
   copyPairingJson: () => Promise<void>;
   sendClipboardLink: () => Promise<void>;
+  sendQuickText: (
+    text: string,
+  ) => Promise<"link" | "clipboard" | "queued" | "empty">;
   resendHistory: (entry: ClipboardHistoryEntry) => Promise<void>;
   removeHistory: (id: string) => Promise<void>;
   clearHistory: () => Promise<void>;
@@ -1344,6 +1347,43 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     } finally {
       shareInFlightRef.current = null;
+    }
+  }
+
+  async function sendQuickText(
+    raw: string,
+  ): Promise<"link" | "clipboard" | "queued" | "empty"> {
+    const trimmed = raw.trim();
+    if (!trimmed) return "empty";
+    const s = sessionRef.current;
+    const isUrl = looksLikeUrl(trimmed);
+    const peerId = s?.activeDeviceId ?? activePeerId;
+    if (!s) {
+      if (peerId) {
+        await enqueueOutbox(peerId, isUrl ? "share_url" : "clipboard", trimmed);
+        log("quick send queued");
+        return "queued";
+      }
+      throw new Error("Connect to a peer first");
+    }
+    try {
+      if (isUrl) {
+        s.sendShareUrl(trimmed);
+        await pushHistory(trimmed, "out");
+        log("shared url → desktop");
+        return "link";
+      }
+      s.sendClipboard(trimmed, { force: true });
+      await pushHistory(trimmed, "out");
+      log("quick text → desktop clipboard");
+      return "clipboard";
+    } catch (e) {
+      if (peerId) {
+        await enqueueOutbox(peerId, isUrl ? "share_url" : "clipboard", trimmed);
+        log(`quick send queued: ${String(e)}`);
+        return "queued";
+      }
+      throw e;
     }
   }
 
@@ -2747,6 +2787,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     onConnectPeer,
     copyPairingJson,
     sendClipboardLink,
+    sendQuickText,
     resendHistory,
     removeHistory,
     clearHistory,
