@@ -16,7 +16,7 @@ Register-ArgumentCompleter -Native -CommandName isync -ScriptBlock {
     break
   }
 
-  $completions = @('status', 'show', 'find', 'share', 'peers', 'peer', 'notes', 'file', 'remote', 'clipboard', 'keyboard', 'screenshot', 'mirror', 'escrcpy', '--json', '--help')
+  $completions = @('status', 'show', 'find', 'speak', 'share', 'peers', 'peer', 'notes', 'file', 'remote', 'clipboard', 'keyboard', 'screenshot', 'mirror', 'escrcpy', '--json', '--help')
   if ($cmd) {
     switch ($cmd) {
         'peer' { $completions = @('use') }

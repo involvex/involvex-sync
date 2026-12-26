@@ -8,7 +8,7 @@ _(empty — pick the next item from Later or suggestions.md)_
 
 ## Later
 
-- [ ] B2. "Speak on phone" (TTS) / B5. Interactive notification replies
+- [ ] B5. Interactive notification replies
 - [ ] C5. Clipboard rules / auto-actions
 - [ ] C1. Plugin / custom-command system
 - [ ] B4. Media session control
@@ -19,7 +19,6 @@ _(empty — pick the next item from Later or suggestions.md)_
 - [ ] D3. Accessibility & keyboard navigation pass
 - [ ] D4. Automated E2E verification of the loopback API
 - [ ] D5. Relay observability
-- [ ] Share clipboard history search/pin: free announcement draft in SHARE.md
 
 ## Done
 
@@ -29,4 +28,6 @@ _(empty — pick the next item from Later or suggestions.md)_
 - [x] A5. Windows "Send to phone" context menu + drag-and-drop
 - [x] A6. Biometric/quick unlock for the secrets vault
 - [x] B1. Device status telemetry (battery, charging)
+- [x] B2. "Speak on phone" (TTS)
 - [x] C3. Pairing with a short authentication string (SAS)
+- [x] Share clipboard history search/pin: free announcement draft in SHARE.md

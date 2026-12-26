@@ -20,7 +20,7 @@
     },
     "apps/desktop": {
       "name": "@involvex/desktop",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "dependencies": {
         "@fontsource/commissioner": "^5.3.1",
         "@fontsource/outfit": "^5.3.1",
@@ -74,6 +74,7 @@
         "expo-local-authentication": "~58.0.3",
         "expo-notifications": "~58.1.12",
         "expo-secure-store": "~58.0.4",
+        "expo-speech": "~58.0.4",
         "expo-splash-screen": "~58.0.15",
         "expo-status-bar": "~58.0.6",
         "expo-system-ui": "~58.0.7",
@@ -938,6 +939,8 @@
     "expo-secure-store": ["expo-secure-store@58.0.4", "", { "peerDependencies": { "expo": "*" } }, "sha512-NOsccElIP6A/uVli0qLKgM4LJfvJgrz7fFgV72F1dAPgKnYDpiG5ppNK88k1MZxwb1DCDSKYKA+qMI4kxPPzMg=="],
 
     "expo-server": ["expo-server@58.1.2", "", {}, "sha512-scpiqNAaRtWYfLIgRPECPg5qsclbLZrdGyVCZH7yFZPZBA1jEwxswyOqo6cNUlr0kfjL/4RpENldrvxYqvrJIg=="],
+
+    "expo-speech": ["expo-speech@58.0.4", "", { "peerDependencies": { "expo": "*" } }, "sha512-AOwi6VkWfLh4OVUlK1bpvMqTgXHVMqcb+sqBu+mHfiCp4DZpsdDC7JGJEterXz7jdF9qPFwqwrtIarA2EaDHuQ=="],
 
     "expo-splash-screen": ["expo-splash-screen@58.0.15", "", { "dependencies": { "@expo/config-plugins": "~58.0.14", "@expo/image-utils": "^0.12.7", "xml2js": "0.6.0" }, "peerDependencies": { "expo": "*" } }, "sha512-yPgRWGhmhdbvF7kVPOymQXtiB6l3yuDYaGM24wQY39QYPDXk004CZul2f0DWZxJwgKcmPKC65LbBrcosqnmmxQ=="],
 

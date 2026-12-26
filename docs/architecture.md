@@ -94,6 +94,9 @@ InVx Termux package: `com.involvex.termux_app`.
   `com.involvex.termux_app.RUN_COMMAND`.
 - Paths use `$PREFIX/bin/...` (Termux expands). Remote shell is allowlisted
   `bash -lc` when “Allow remote Termux” is on.
+- The same phone setting gates `speak_text`: the PC can ask the phone to
+  read a short string aloud with the device TTS engine (`expo-speech`).
+  That native module needs a development-client rebuild.
 - **Phone setup (otherwise commands silently do nothing):**
   1. In `~/.termux/termux.properties` set `allow-external-apps=true`, restart Termux.
   2. Grant Sync the RUN_COMMAND permission when prompted.
@@ -115,7 +118,7 @@ InVx Termux package: `com.involvex.termux_app`.
 - Startup shows the window and ignores minimize-to-tray for ~3s (avoids a
   Windows resize race that left release builds tray-only).
 - Loopback control API on `127.0.0.1:17392` for the `isync` CLI
-  (`share`, `clipboard`, `find`, `show`, `status`).
+  (`share`, `clipboard`, `find`, `speak`, `show`, `status`).
 
 ## Files + remote commands
 

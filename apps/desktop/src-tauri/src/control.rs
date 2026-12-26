@@ -347,6 +347,25 @@ async fn handle(
             let _ = app.emit("isync-find", true);
             (202, "application/json", r#"{"ok":true}"#.into())
         }
+        ("POST", "/v1/speak") | ("POST", "/speak") => {
+            let text = body.trim().to_string();
+            if text.is_empty() {
+                (
+                    400,
+                    "application/json",
+                    r#"{"ok":false,"error":"empty speak text"}"#.into(),
+                )
+            } else if text.chars().count() > 500 {
+                (
+                    400,
+                    "application/json",
+                    r#"{"ok":false,"error":"speak text exceeds 500 characters"}"#.into(),
+                )
+            } else {
+                let _ = app.emit("isync-speak", text);
+                (202, "application/json", r#"{"ok":true}"#.into())
+            }
+        }
         ("POST", "/v1/keyboard") | ("POST", "/keyboard") => {
             let payload = body.trim().to_string();
             if payload.is_empty() {

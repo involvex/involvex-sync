@@ -28,6 +28,7 @@ import {
   MAX_REMOTE_COMMAND_CHARS,
   MAX_REMOTE_OUTPUT_CHARS,
   MAX_SECRET_LABEL_CHARS,
+  MAX_SPEAK_TEXT_CHARS,
   PROTOCOL_VERSION,
   clampBatteryPercent,
 } from "./types";
@@ -281,6 +282,16 @@ export function findPhoneBody(
     },
     to,
   );
+}
+
+export function speakTextBody(
+  from: string,
+  text: string,
+  to?: string,
+): MessageBody | null {
+  const trimmed = text.trim().slice(0, MAX_SPEAK_TEXT_CHARS);
+  if (!trimmed) return null;
+  return createMessageBody(from, { type: "speak_text", text: trimmed }, to);
 }
 
 export function fileOfferBody(

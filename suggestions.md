@@ -94,13 +94,10 @@ with `bunx expo install` per mobile AGENTS.md. **Files:** `types.ts` (new
 payload), `session.ts` on both clients, `App.tsx` Connection tab, `control.rs`
 snapshot. Text-only, ≤8 KiB → relay offline queue compatible.
 
-### B2. "Speak on phone" (TTS) — **M**
+### B2. "Speak on phone" (TTS) — **M** — done
 
-A first-class `speak_text` payload (or a named `remote_command` preset) that
-the phone reads aloud via Android `TextToSpeech` / `termux-tts-speak`. Adds a
-desktop Send-tab button and `isync speak "…"`. Plan.md phase 9 listed TTS;
-the allowlisted Termux path already exists, so this is mostly UX + a tiny
-native module.
+PC → phone `speak_text` (cap 500). The phone speaks with `expo-speech` when
+**Allow remote Termux** is on. Desktop Send tab and `isync speak` send it.
 
 ### B3. Camera photo and torch control — **M/L**
 

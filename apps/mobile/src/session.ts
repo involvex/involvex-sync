@@ -143,6 +143,7 @@ export type SessionHandlers = {
   onKeyboardText?: (text: string) => void | Promise<void>;
   onKeyboardKey?: (key: KeyboardKeyId) => void | Promise<void>;
   onFindPhone?: (durationMs: number) => void | Promise<void>;
+  onSpeakText?: (text: string) => void | Promise<void>;
   onRemoteCommand?: (
     request: RemoteCommandRequest,
     from: string,
@@ -1060,6 +1061,10 @@ export class MobileSession {
       }
       case "find_phone": {
         await this.handlers.onFindPhone?.(payload.durationMs);
+        break;
+      }
+      case "speak_text": {
+        await this.handlers.onSpeakText?.(payload.text);
         break;
       }
       case "remote_command": {

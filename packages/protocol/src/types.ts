@@ -34,6 +34,7 @@ export type MessageType =
   | "keyboard_key"
   | "keyboard_status"
   | "find_phone"
+  | "speak_text"
   | "remote_command"
   | "remote_command_result"
   | "adb_screencap_request"
@@ -221,6 +222,18 @@ export type FindPhonePayload = {
   durationMs: number;
 };
 
+/** Max characters the phone will speak for one `speak_text` frame. */
+export const MAX_SPEAK_TEXT_CHARS = 500;
+
+/**
+ * PC → phone: read `text` aloud with the device TTS engine.
+ * Honoured only when the phone has remote commands enabled.
+ */
+export type SpeakTextPayload = {
+  type: "speak_text";
+  text: string;
+};
+
 /** Max characters for a remote shell command string. */
 export const MAX_REMOTE_COMMAND_CHARS = 2000;
 
@@ -401,6 +414,7 @@ export type MessagePayload =
   | KeyboardKeyPayload
   | KeyboardStatusPayload
   | FindPhonePayload
+  | SpeakTextPayload
   | RemoteCommandPayload
   | RemoteCommandResultPayload
   | AdbScreencapRequestPayload

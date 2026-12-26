@@ -80,6 +80,7 @@ bun run isync -- clipboard history --query foo  # filter history
 bun run isync -- clipboard resend <id>   # resend one history row
 bun run isync -- share https://example.com
 bun run isync -- find
+bun run isync -- speak "hello from PC"
 bun run isync -- show
 bun run isync -- keyboard type "hello"
 bun run isync -- keyboard key enter
