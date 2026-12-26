@@ -62,6 +62,7 @@ bun run isync -- clipboard history --query foo
 bun run isync -- clipboard resend <id>
 bun run isync -- share https://example.com
 bun run isync -- find
+bun run isync -- speak "hello from PC"
 bun run isync -- show
 bun run isync -- keyboard type "hello"
 bun run isync -- keyboard key enter

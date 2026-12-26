@@ -6,6 +6,7 @@ import {
   decryptFrame,
   deviceStatusBody,
   encryptFrame,
+  speakTextBody,
   fileOfferBody,
   fileTransferBody,
   parseFrame,
@@ -15,6 +16,7 @@ import {
 import {
   DEVICE_STATUS_MAX_AGE_MS,
   MAX_CLIPBOARD_HISTORY_TEXT_CHARS,
+  MAX_SPEAK_TEXT_CHARS,
   clampBatteryPercent,
   isFreshDeviceStatus,
 } from "./types";
@@ -293,6 +295,21 @@ describe("clipboard history payloads", () => {
       x25519PublicKey: stranger.x25519.publicKey,
     });
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("speak_text payloads", () => {
+  test("speakTextBody trims, caps, and rejects empty", () => {
+    const body = speakTextBody("desktop", "  hello phone  ");
+    expect(body?.payload).toEqual({ type: "speak_text", text: "hello phone" });
+    expect(speakTextBody("desktop", "   ")).toBeNull();
+    expect(speakTextBody("desktop", "")).toBeNull();
+    const long = "a".repeat(MAX_SPEAK_TEXT_CHARS + 20);
+    const capped = speakTextBody("desktop", long);
+    expect(capped?.payload).toEqual({
+      type: "speak_text",
+      text: "a".repeat(MAX_SPEAK_TEXT_CHARS),
+    });
   });
 });
 

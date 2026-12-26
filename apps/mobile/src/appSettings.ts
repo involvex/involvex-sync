@@ -31,7 +31,10 @@ export type MobileAppSettings = {
   incomingFilesUri: string;
   /** Friendly label for the picked folder (optional). */
   incomingFilesLabel: string;
-  /** Allow PC to run Termux commands on this phone. Default false. */
+  /**
+   * Allow PC to run Termux commands and speak text on this phone.
+   * Default false.
+   */
   allowRemoteTermux: boolean;
   /** Auto-push clipboard changes while foreground or Sync Keyboard IME. */
   autoClipboardSync: boolean;

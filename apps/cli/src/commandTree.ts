@@ -13,6 +13,7 @@ export const COMMAND_TREE: Record<
   status: {},
   show: {},
   find: {},
+  speak: {},
   share: {},
   peers: {},
   peer: { subs: ["use"] },

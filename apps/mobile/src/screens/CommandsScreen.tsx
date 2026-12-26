@@ -112,7 +112,7 @@ export function CommandsScreen({ onOpenSettings }: Props) {
             <View style={styles.settingCopy}>
               <Text style={styles.body}>Allow remote Termux</Text>
               <Text style={styles.muted}>
-                Let the PC run bash via InVx Termux
+                Let the PC run bash via InVx Termux and speak text on this phone
               </Text>
             </View>
             <PillSwitch

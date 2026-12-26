@@ -17,6 +17,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Notifications from "expo-notifications";
 import { startDeviceStatusReporter } from "./deviceStatusReporter";
+import { speakOnPhone } from "./speakText";
 import {
   createContext,
   useCallback,
@@ -934,6 +935,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       onFindPhone: (durationMs) => {
         startFindPhone(durationMs);
+      },
+      onSpeakText: (text) => {
+        if (!appSettingsRef.current.allowRemoteTermux) {
+          log("speak denied");
+          return;
+        }
+        if (typeof text !== "string" || !speakOnPhone(text)) {
+          log("speak ignored: empty text");
+          return;
+        }
+        log(`speak ${text.trim().length} chars`);
       },
       onNoteUpsert: async (note) => {
         setNotes(

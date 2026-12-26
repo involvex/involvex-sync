@@ -72,13 +72,14 @@ Commands:
   isync clipboard resend <id>  Resend one history row to the phone
   isync share <url>            Send a link to the phone
   isync find                   Ring the phone
+  isync speak [text]           Speak text on the phone (stdin if no text)
   isync keyboard type [text]   Type text on the phone (IME or a11y)
   isync keyboard key <id>      Send a key (enter, backspace, tab, …)
   isync screenshot             ADB screencap → PC clipboard
   isync mirror start|stop      Start/stop local scrcpy mirror
   isync escrcpy open           Open Escrcpy GUI for the selected device
 
-Requires the desktop app running for share / push / find / keyboard / screenshot /
+Requires the desktop app running for share / push / find / speak / keyboard / screenshot /
 mirror / escrcpy / peers / notes / file / remote / status.
 `);
   process.exit(exitCode);
@@ -280,6 +281,24 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     console.log("find phone sent");
+    return;
+  }
+
+  if (cmd === "speak") {
+    const textArg =
+      [sub, ...rest].filter(Boolean).join(" ") || (await readStdin());
+    const spoken = textArg.trim();
+    if (!spoken) {
+      console.error("usage: isync speak <text>");
+      process.exit(1);
+    }
+    await requireDesktop();
+    const { status, text } = await control("POST", "/v1/speak", spoken);
+    if (status >= 400) {
+      console.error(text);
+      process.exit(1);
+    }
+    console.log("speak requested");
     return;
   }
 

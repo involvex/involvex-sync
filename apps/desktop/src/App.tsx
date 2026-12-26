@@ -334,6 +334,7 @@ export default function App() {
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [pairPaste, setPairPaste] = useState("");
   const [sendUrl, setSendUrl] = useState("");
+  const [speakText, setSpeakText] = useState("");
   const [logs, setLogs] = useState<{ id: number; text: string }[]>([]);
   const logSeqRef = useRef(0);
   const secretUpsertBufRef = useRef<StoredSecret[]>([]);
@@ -1390,6 +1391,19 @@ export default function App() {
             ?.sendFindPhone()
             .then(() => log("isync find phone"))
             .catch((err) => log(`isync find failed: ${String(err)}`));
+        }),
+      );
+      unsubs.push(
+        await listen<string>("isync-speak", (e) => {
+          const text = (e.payload || "").trim();
+          if (!text) {
+            log("isync speak ignored: empty text");
+            return;
+          }
+          void sessionRef.current
+            ?.sendSpeakText(text)
+            .then(() => log(`isync speak (${text.length} chars)`))
+            .catch((err) => log(`isync speak failed: ${String(err)}`));
         }),
       );
       unsubs.push(
@@ -2745,6 +2759,24 @@ export default function App() {
     }
   }
 
+  async function onSpeakPhone(): Promise<void> {
+    const text = speakText.trim();
+    if (!text) return;
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    try {
+      await session.sendSpeakText(text);
+      setSpeakText("");
+      log(`speak → phone (${text.length} chars)`);
+      toast("Speak sent", "ok");
+    } catch (e) {
+      log(`speak: ${String(e)}`);
+      toast("Speak failed", "err");
+    }
+  }
+
   async function sendKeyboardText(): Promise<void> {
     if (!session || !keyboardReady || !keyboardText) return;
     const text = keyboardText;
@@ -3788,6 +3820,34 @@ export default function App() {
                       send
                     </span>
                     Send link
+                  </button>
+                </div>
+                <div className="row">
+                  <input
+                    value={speakText}
+                    onChange={(e) => setSpeakText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && (live || relayEnabled)) {
+                        void onSpeakPhone();
+                      }
+                    }}
+                    placeholder="Text to speak on the phone"
+                    aria-label="Text to speak on the phone"
+                    disabled={!live && !relayEnabled}
+                  />
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={(!live && !relayEnabled) || !speakText.trim()}
+                    onClick={() => void onSpeakPhone()}
+                  >
+                    <span
+                      className="material-symbols-outlined ms-18"
+                      aria-hidden
+                    >
+                      record_voice_over
+                    </span>
+                    Speak
                   </button>
                 </div>
               </article>

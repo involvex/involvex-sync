@@ -20,7 +20,7 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `remote_command` + `shell: "termux"`), `file_transfer`, `file_offer`,
 `file_chunk`, `file_done`, `file_abort`, `notification_mirror`,
 `keyboard_text`, `keyboard_key`, `keyboard_status`, `find_phone`,
-`remote_command`, `remote_command_result`, `adb_screencap_request`,
+`speak_text`, `remote_command`, `remote_command_result`, `adb_screencap_request`,
 `screen_stream`, `note_upsert`, `note_delete`, `secret_upsert`,
 `secret_delete`, `vault_key_share`, `clipboard_history_upsert`,
 `clipboard_history_delete`, `device_status`.
@@ -59,6 +59,12 @@ Remote commands (`remote_command` / `remote_command_result`): `shell` is
 **`shell: "adb"` is never executed from an inbound wire frame** — local ADB
 shell/screencap on the desktop is opt-in UI / Tauri only. Both `pwsh` and
 `termux` require an explicit allow setting. Cap 2000 chars.
+
+`speak_text`: PC → phone. The phone reads `text` aloud with the device TTS
+engine (`MAX_SPEAK_TEXT_CHARS` = 500). Empty text is dropped. The phone
+honours the frame only when **Allow remote Termux** is on — the same opt-in
+as `remote_command` with `shell: "termux"`. Desktop Send and `isync speak`
+use this payload.
 
 `adb_screencap_request`: phone → PC asks for a local `adb screencap`. Desktop
 honours it only when Settings → “Allow phone to request ADB screenshot” is on

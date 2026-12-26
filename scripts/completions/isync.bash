@@ -19,7 +19,7 @@ _isync() {
   done
 
   if [[ -z "$cmd" ]]; then
-    COMPREPLY=( $(compgen -W "status show find share peers peer notes file remote clipboard keyboard screenshot mirror escrcpy --json --help -h" -- "$cur") )
+    COMPREPLY=( $(compgen -W "status show find speak share peers peer notes file remote clipboard keyboard screenshot mirror escrcpy --json --help -h" -- "$cur") )
     return
   fi
 

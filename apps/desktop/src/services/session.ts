@@ -38,6 +38,7 @@ import {
   fileOfferBody,
   fileTransferBody,
   findPhoneBody,
+  speakTextBody,
   fromBase64,
   hashBytes,
   iterateFileChunks,
@@ -986,6 +987,9 @@ export class SyncSession {
       case "clipboard_history_delete":
         await this.handlers.onClipboardHistoryDelete?.(payload, body.from);
         break;
+      case "speak_text":
+        this.handlers.onLog("drop: speak_text is phone-only");
+        break;
       case "device_status": {
         if (!isFreshDeviceStatus(payload.ts)) {
           this.handlers.onLog("drop: stale device_status");
@@ -1285,6 +1289,12 @@ export class SyncSession {
     await this.sendBody(
       findPhoneBody(this.local.deviceId, durationMs, this.peer?.deviceId),
     );
+  }
+
+  async sendSpeakText(text: string): Promise<void> {
+    const body = speakTextBody(this.local.deviceId, text, this.peer?.deviceId);
+    if (!body) throw new Error("empty speak text");
+    await this.sendBody(body);
   }
 
   /** Application-level ping for RTT measurement (desktop ts echoed by phone). */
