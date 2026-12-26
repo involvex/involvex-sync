@@ -122,7 +122,7 @@ function groupCommits(subjects: string[]): Record<string, string[]> {
   };
   for (const subject of subjects) {
     const m =
-      /^(feat|fix|docs|chore|refactor|test|ci|perf)(\(.+\))?:?\s*(.*)$/i.exec(
+      /^(feat|fix|docs|chore|refactor|test|ci|perf)(\([^)]+\))?!?:\s*(.*)$/i.exec(
         subject,
       );
     const rest = (m?.[3] || subject).trim() || subject;
