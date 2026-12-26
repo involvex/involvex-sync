@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.1.7] - 2026-12-26
+
+### Features
+
+- apply Deep Forest & Warm Paper M3 redesign
+- require shared SAS before pinning keys
+- report phone battery status to desktop peers
+- finish Now queue — RTT path, isync --json, vault unlock
+
+### Fixes
+
+- keep non-conventional subjects intact in changelog
+- point clients at live workers.dev hostname
+
+### Other
+
+- remove clipboard completion case
+- fixed formatting
+
 ## [0.1.6] - 2026-12-07
 
 ### Features
