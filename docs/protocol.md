@@ -19,8 +19,9 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `termux_open_url`, `termux_clipboard_set` (legacy — receive-only; prefer
 `remote_command` + `shell: "termux"`), `file_transfer`, `file_offer`,
 `file_chunk`, `file_done`, `file_abort`, `notification_mirror`,
-`keyboard_text`, `keyboard_key`, `keyboard_status`, `find_phone`,
-`speak_text`, `remote_command`, `remote_command_result`, `adb_screencap_request`,
+`notification_reply`, `keyboard_text`, `keyboard_key`, `keyboard_status`,
+`find_phone`, `speak_text`, `remote_command`, `remote_command_result`,
+`adb_screencap_request`,
 `screen_stream`, `note_upsert`, `note_delete`, `secret_upsert`,
 `secret_delete`, `vault_key_share`, `clipboard_history_upsert`,
 `clipboard_history_delete`, `device_status`.
@@ -65,6 +66,19 @@ engine (`MAX_SPEAK_TEXT_CHARS` = 500). Empty text is dropped. The phone
 honours the frame only when **Allow remote Termux** is on — the same opt-in
 as `remote_command` with `shell: "termux"`. Desktop Send and `isync speak`
 use this payload.
+
+`notification_mirror`: phone → desktop. Title/body (caps 200 / 500), optional
+`packageName` and `when`. Newer phones may also send `notificationKey`
+(StatusBarNotification key, ≤ `MAX_NOTIFICATION_KEY_CHARS` = 256) and
+`canReply: true` when the posted notification has a RemoteInput reply
+action. Older peers omit those fields and still toast as before.
+
+`notification_reply`: PC → phone. `{ notificationKey, text, packageName? }`
+with `MAX_NOTIFICATION_REPLY_CHARS` = 500. Empty key or text is dropped.
+The phone honours the frame only when **Mirror to PC** is on, looks up the
+still-posted notification by key, and delivers the reply through the
+existing `NotificationListenerService`. Missing or expired reply actions
+fail closed; the desktop does not retry.
 
 `adb_screencap_request`: phone → PC asks for a local `adb screencap`. Desktop
 honours it only when Settings → “Allow phone to request ADB screenshot” is on

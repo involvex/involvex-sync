@@ -1140,6 +1140,41 @@ a:focus-visible {
   font-size: 13px;
 }
 
+.notif-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gutter-sm);
+}
+
+.notif-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--outline-variant, var(--outline));
+}
+
+.notif-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.notif-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.notif-copy p {
+  margin: 0;
+  color: var(--on-surface);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
 .lights {
   display: flex;
   flex-wrap: wrap;

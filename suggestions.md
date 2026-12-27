@@ -115,7 +115,7 @@ listener module (`apps/mobile/modules/invx-notify`) is the natural hook; add a
 `media_state` / `media_control` payload pair and a desktop HUD. This is the
 single most "Phone Link"-like missing feature.
 
-### B5. Interactive notification replies — **M**
+### B5. Interactive notification replies — **M** — done
 
 Extend `notification_mirror` with optional reply action metadata; desktop
 renders a reply box and sends `notification_reply` back to the phone, which

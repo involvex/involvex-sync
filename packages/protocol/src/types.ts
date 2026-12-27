@@ -30,6 +30,7 @@ export type MessageType =
   | "file_done"
   | "file_abort"
   | "notification_mirror"
+  | "notification_reply"
   | "keyboard_text"
   | "keyboard_key"
   | "keyboard_status"
@@ -186,13 +187,37 @@ export type FileAbortPayload = {
   reason?: string;
 };
 
-/** Mirrored Android notification (title/body only). */
+/** Max characters in an Android StatusBarNotification key on the wire. */
+export const MAX_NOTIFICATION_KEY_CHARS = 256;
+
+/** Max characters for one `notification_reply` text. */
+export const MAX_NOTIFICATION_REPLY_CHARS = 500;
+
+/** Mirrored Android notification (title/body; optional reply metadata). */
 export type NotificationMirrorPayload = {
   type: "notification_mirror";
   title: string;
   body: string;
   packageName?: string;
   when: number;
+  /**
+   * StatusBarNotification key used to deliver a later reply.
+   * Older phones omit this field.
+   */
+  notificationKey?: string;
+  /** True when the notification exposes a RemoteInput reply action. */
+  canReply?: boolean;
+};
+
+/**
+ * PC → phone: deliver `text` as a RemoteInput reply on the notification
+ * identified by `notificationKey`. Honoured only when Mirror to PC is on.
+ */
+export type NotificationReplyPayload = {
+  type: "notification_reply";
+  notificationKey: string;
+  text: string;
+  packageName?: string;
 };
 
 export type KeyboardTextPayload = {
@@ -410,6 +435,7 @@ export type MessagePayload =
   | FileDonePayload
   | FileAbortPayload
   | NotificationMirrorPayload
+  | NotificationReplyPayload
   | KeyboardTextPayload
   | KeyboardKeyPayload
   | KeyboardStatusPayload

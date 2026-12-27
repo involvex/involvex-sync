@@ -177,7 +177,7 @@ Release APK: `apps/mobile/android/app/build/outputs/apk/release/app-release.apk`
 2. After accept, status should read **Paired and connected**. Or paste desktop JSON under Advanced and tap **Connect**.
 3. Share a link via Android Share → involvex Sync — the PC browser opens. Send / Find / Files / Sync Keyboard need a live WebSocket (status strip: Live).
 4. On the phone, **Pick save folder** (Files card) so incoming files land on SD / Downloads via Android SAF — not private app storage. Optional **Folder sync → PC** watches a SAF folder while the app is foreground and Live and pushes new/changed files (including subfolders, depth ≤8) to the PC incoming directory.
-5. Remote commands: phone **Run on PC** (PowerShell, opt-in on desktop); PC **Commands** tab for Termux (opt-in on phone) or local `adb shell`.
+5. Remote commands: phone **Run on PC** (PowerShell, opt-in on desktop); PC **Commands** tab for Termux (opt-in on phone) or local `adb shell`. Notification mirroring is opt-in on both sides; when a mirrored alert has a reply action, desktop **Send → Phone notifications** can send a reply back to the phone. Native rebuild required after pulling `invx-notify` changes.
 6. Away from home: mode `relay` (Cloudflare) or `myfritz` with your forwarded host — not for first-time LAN pair.
 
 LAN pairing uses cleartext `ws://` (Android `usesCleartextTraffic`). Rebuild the Android

@@ -7,6 +7,8 @@ import {
   deviceStatusBody,
   encryptFrame,
   speakTextBody,
+  notificationMirrorBody,
+  notificationReplyBody,
   fileOfferBody,
   fileTransferBody,
   parseFrame,
@@ -17,6 +19,8 @@ import {
   DEVICE_STATUS_MAX_AGE_MS,
   MAX_CLIPBOARD_HISTORY_TEXT_CHARS,
   MAX_SPEAK_TEXT_CHARS,
+  MAX_NOTIFICATION_KEY_CHARS,
+  MAX_NOTIFICATION_REPLY_CHARS,
   clampBatteryPercent,
   isFreshDeviceStatus,
 } from "./types";
@@ -295,6 +299,84 @@ describe("clipboard history payloads", () => {
       x25519PublicKey: stranger.x25519.publicKey,
     });
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("notification payloads", () => {
+  test("notificationMirrorBody keeps title/body caps and optional reply metadata", () => {
+    const plain = notificationMirrorBody("phone", {
+      title: "Ada",
+      body: "hello",
+      packageName: "com.example.chat",
+      when: 42,
+    });
+    expect(plain.payload).toEqual({
+      type: "notification_mirror",
+      title: "Ada",
+      body: "hello",
+      packageName: "com.example.chat",
+      when: 42,
+    });
+
+    const replyable = notificationMirrorBody("phone", {
+      title: "Ada",
+      body: "hello",
+      packageName: "com.example.chat",
+      when: 42,
+      notificationKey: "  0|com.example.chat|1|null|10  ",
+      canReply: true,
+    });
+    expect(replyable.payload).toEqual({
+      type: "notification_mirror",
+      title: "Ada",
+      body: "hello",
+      packageName: "com.example.chat",
+      when: 42,
+      notificationKey: "0|com.example.chat|1|null|10",
+      canReply: true,
+    });
+
+    const missingKey = notificationMirrorBody("phone", {
+      title: "Ada",
+      body: "hello",
+      canReply: true,
+    });
+    expect(missingKey.payload).not.toHaveProperty("canReply");
+    expect(missingKey.payload).not.toHaveProperty("notificationKey");
+  });
+
+  test("notificationReplyBody trims, caps, and rejects empty", () => {
+    const body = notificationReplyBody("desktop", {
+      notificationKey: "  key-1  ",
+      text: "  on my way  ",
+      packageName: "com.example.chat",
+    });
+    expect(body?.payload).toEqual({
+      type: "notification_reply",
+      notificationKey: "key-1",
+      text: "on my way",
+      packageName: "com.example.chat",
+    });
+    expect(
+      notificationReplyBody("desktop", {
+        notificationKey: "key-1",
+        text: "  ",
+      }),
+    ).toBeNull();
+    expect(
+      notificationReplyBody("desktop", { notificationKey: "  ", text: "hi" }),
+    ).toBeNull();
+    const longKey = "k".repeat(MAX_NOTIFICATION_KEY_CHARS + 8);
+    const longText = "a".repeat(MAX_NOTIFICATION_REPLY_CHARS + 20);
+    const capped = notificationReplyBody("desktop", {
+      notificationKey: longKey,
+      text: longText,
+    });
+    expect(capped?.payload).toEqual({
+      type: "notification_reply",
+      notificationKey: "k".repeat(MAX_NOTIFICATION_KEY_CHARS),
+      text: "a".repeat(MAX_NOTIFICATION_REPLY_CHARS),
+    });
   });
 });
 

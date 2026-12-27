@@ -3,6 +3,8 @@ import {
   type DeviceType,
   type KeyboardKeyId,
   DEFAULT_PORT,
+  MAX_NOTIFICATION_KEY_CHARS,
+  MAX_NOTIFICATION_REPLY_CHARS,
   LoopGuard,
   type ClipboardHistoryDeletePayload,
   type ClipboardHistoryUpsertPayload,
@@ -144,6 +146,14 @@ export type SessionHandlers = {
   onKeyboardKey?: (key: KeyboardKeyId) => void | Promise<void>;
   onFindPhone?: (durationMs: number) => void | Promise<void>;
   onSpeakText?: (text: string) => void | Promise<void>;
+  onNotificationReply?: (
+    reply: {
+      notificationKey: string;
+      text: string;
+      packageName?: string;
+    },
+    from: string,
+  ) => void | Promise<void>;
   onRemoteCommand?: (
     request: RemoteCommandRequest,
     from: string,
@@ -1067,6 +1077,33 @@ export class MobileSession {
         await this.handlers.onSpeakText?.(payload.text);
         break;
       }
+      case "notification_reply": {
+        const notificationKey =
+          typeof payload.notificationKey === "string"
+            ? payload.notificationKey
+                .trim()
+                .slice(0, MAX_NOTIFICATION_KEY_CHARS)
+            : "";
+        const text =
+          typeof payload.text === "string"
+            ? payload.text.trim().slice(0, MAX_NOTIFICATION_REPLY_CHARS)
+            : "";
+        if (!notificationKey || !text) {
+          this.handlers.onLog("drop: invalid notification_reply");
+          break;
+        }
+        await this.handlers.onNotificationReply?.(
+          {
+            notificationKey,
+            text,
+            ...(typeof payload.packageName === "string" && payload.packageName
+              ? { packageName: payload.packageName }
+              : {}),
+          },
+          body.from,
+        );
+        break;
+      }
       case "remote_command": {
         await this.handlers.onRemoteCommand?.(
           {
@@ -1426,6 +1463,8 @@ export class MobileSession {
     body: string;
     packageName?: string;
     when?: number;
+    notificationKey?: string;
+    canReply?: boolean;
   }): void {
     this.broadcastFrame(notificationMirrorBody(this.local.deviceId, note));
   }

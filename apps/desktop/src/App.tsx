@@ -1,6 +1,7 @@
 import {
   DEFAULT_PORT,
   MAX_CHUNKED_FILE_BYTES,
+  MAX_NOTIFICATION_REPLY_CHARS,
   buildPairingPayload,
   deviceFingerprint,
   fromBase64,
@@ -75,6 +76,10 @@ import {
   savePeer,
   toDeviceKeys,
 } from "./services/identity";
+import {
+  upsertMirroredNotification,
+  type MirroredNotificationRow,
+} from "./services/mirroredNotifications";
 import { enqueueOutbox, listOutbox, removeOutboxItem } from "./services/outbox";
 import { RelayClient } from "./services/relay";
 import { SyncSession } from "./services/session";
@@ -335,6 +340,12 @@ export default function App() {
   const [pairPaste, setPairPaste] = useState("");
   const [sendUrl, setSendUrl] = useState("");
   const [speakText, setSpeakText] = useState("");
+  const [mirroredNotifications, setMirroredNotifications] = useState<
+    MirroredNotificationRow[]
+  >([]);
+  const [notificationReplyDrafts, setNotificationReplyDrafts] = useState<
+    Record<string, string>
+  >({});
   const [logs, setLogs] = useState<{ id: number; text: string }[]>([]);
   const logSeqRef = useRef(0);
   const secretUpsertBufRef = useRef<StoredSecret[]>([]);
@@ -868,11 +879,14 @@ export default function App() {
           });
         }
       },
-      onNotificationMirror: async (note) => {
+      onNotificationMirror: async (note, from) => {
         if (!settingsRef.current.showPhoneNotifications) {
           log(`notif (ignored): ${note.title}`);
           return;
         }
+        setMirroredNotifications((prev) =>
+          upsertMirroredNotification(prev, note, from),
+        );
         try {
           let granted = await isPermissionGranted();
           if (!granted) {
@@ -2777,6 +2791,37 @@ export default function App() {
     }
   }
 
+  async function onNotificationReply(
+    row: MirroredNotificationRow,
+  ): Promise<void> {
+    const text = (notificationReplyDrafts[row.id] ?? "").trim();
+    if (!text || !row.notificationKey || !row.canReply) return;
+    if (!settings.showPhoneNotifications) {
+      toast("Phone notifications are off", "err");
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    try {
+      await session.sendNotificationReply(
+        {
+          notificationKey: row.notificationKey,
+          text,
+          packageName: row.packageName,
+        },
+        row.from,
+      );
+      setNotificationReplyDrafts((prev) => ({ ...prev, [row.id]: "" }));
+      log(`notif reply → phone (${text.length} chars)`);
+      toast("Reply sent", "ok");
+    } catch (e) {
+      log(`notif reply: ${String(e)}`);
+      toast("Reply failed", "err");
+    }
+  }
+
   async function sendKeyboardText(): Promise<void> {
     if (!session || !keyboardReady || !keyboardText) return;
     const text = keyboardText;
@@ -3850,6 +3895,72 @@ export default function App() {
                     Speak
                   </button>
                 </div>
+              </article>
+
+              <article className="card">
+                <div className="card-header">
+                  <h2>Phone notifications</h2>
+                </div>
+                {!settings.showPhoneNotifications ? (
+                  <p className="hint">
+                    Turn on Show phone notifications in Settings to list
+                    mirrored alerts and reply.
+                  </p>
+                ) : mirroredNotifications.length === 0 ? (
+                  <p className="hint">No recent phone notifications.</p>
+                ) : (
+                  <ul className="notif-list">
+                    {mirroredNotifications.map((row) => {
+                      const draft = notificationReplyDrafts[row.id] ?? "";
+                      const canSend =
+                        row.canReply &&
+                        Boolean(row.notificationKey) &&
+                        Boolean(draft.trim()) &&
+                        (live || relayEnabled);
+                      return (
+                        <li key={row.id} className="notif-row">
+                          <div className="notif-copy">
+                            <strong>{row.title || "Phone"}</strong>
+                            {row.body ? <p>{row.body}</p> : null}
+                            {row.packageName ? (
+                              <span className="hint">{row.packageName}</span>
+                            ) : null}
+                          </div>
+                          {row.canReply && row.notificationKey ? (
+                            <div className="row">
+                              <input
+                                value={draft}
+                                maxLength={MAX_NOTIFICATION_REPLY_CHARS}
+                                onChange={(e) =>
+                                  setNotificationReplyDrafts((prev) => ({
+                                    ...prev,
+                                    [row.id]: e.target.value,
+                                  }))
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" && canSend) {
+                                    void onNotificationReply(row);
+                                  }
+                                }}
+                                placeholder="Reply"
+                                aria-label={`Reply to ${row.title || "notification"}`}
+                                disabled={!live && !relayEnabled}
+                              />
+                              <button
+                                type="button"
+                                className="ghost"
+                                disabled={!canSend}
+                                onClick={() => void onNotificationReply(row)}
+                              >
+                                Reply
+                              </button>
+                            </div>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </article>
 
               <section aria-label="Recent syncs" className="section-block">
@@ -5171,12 +5282,16 @@ export default function App() {
                 <ToggleSwitch
                   checked={settings.showPhoneNotifications}
                   label="Show phone notifications"
-                  description="Display mirrored Android alerts as Windows toasts"
+                  description="Display mirrored Android alerts as Windows toasts and allow replies from Send"
                   onChange={(val) => {
                     const next = saveSettings({
                       showPhoneNotifications: val,
                     });
                     setSettings(next);
+                    if (!next.showPhoneNotifications) {
+                      setMirroredNotifications([]);
+                      setNotificationReplyDrafts({});
+                    }
                     log(
                       next.showPhoneNotifications
                         ? "phone notifications on"

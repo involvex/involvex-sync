@@ -120,6 +120,17 @@ function harness(
       deviceId: string,
       status: { batteryPercent: number; charging: boolean; ts: number },
     ) => void;
+    onNotificationMirror: (
+      note: {
+        title: string;
+        body: string;
+        packageName?: string;
+        when: number;
+        notificationKey?: string;
+        canReply?: boolean;
+      },
+      from: string,
+    ) => void;
   }>,
 ) {
   const logs: string[] = [];
@@ -133,6 +144,9 @@ function harness(
     onLog: (line) => logs.push(line),
     ...(extras?.onDeviceStatus
       ? { onDeviceStatus: extras.onDeviceStatus }
+      : {}),
+    ...(extras?.onNotificationMirror
+      ? { onNotificationMirror: extras.onNotificationMirror }
       : {}),
   });
   return { session, logs, clips, desk };
@@ -271,6 +285,89 @@ describe("SyncSession peer routing", () => {
     );
     expect(session.deviceStatusFor(a.deviceId)?.batteryPercent).toBe(64);
     expect(readings).toHaveLength(1);
+  });
+
+  test("forwards notification_mirror reply metadata to the handler", async () => {
+    const mirrored: Array<{
+      title: string;
+      notificationKey?: string;
+      canReply?: boolean;
+      from: string;
+    }> = [];
+    const { session, desk } = harness({
+      onNotificationMirror: (note, from) => {
+        mirrored.push({
+          title: note.title,
+          notificationKey: note.notificationKey,
+          canReply: note.canReply,
+          from,
+        });
+      },
+    });
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone")]);
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "notif-1",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "notification_mirror" as const,
+              title: "Ada",
+              body: "hello",
+              packageName: "com.example.chat",
+              when: 1,
+              notificationKey: "k1",
+              canReply: true,
+            },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(mirrored).toEqual([
+      {
+        title: "Ada",
+        notificationKey: "k1",
+        canReply: true,
+        from: a.deviceId,
+      },
+    ]);
+  });
+
+  test("sends notification_reply to the originating phone", async () => {
+    const { session, desk } = harness();
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone")]);
+    session.setActivePeer(a.deviceId);
+    await identifyOn(session, a, desk, 9);
+    await session.sendNotificationReply(
+      {
+        notificationKey: "k1",
+        text: "on my way",
+        packageName: "com.example.chat",
+      },
+      a.deviceId,
+    );
+    expect(sent).toHaveLength(1);
+    const frame = parseFrame(sent[0]?.message ?? "");
+    expect(frame).not.toBeNull();
+    if (!frame) return;
+    const opened = decryptFrame(frame, a, peerKeys(desk));
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    expect(opened.body.payload).toEqual({
+      type: "notification_reply",
+      notificationKey: "k1",
+      text: "on my way",
+      packageName: "com.example.chat",
+    });
+    expect(opened.body.to).toBe(a.deviceId);
   });
 
   test("seals outbound frames for the active peer only", async () => {
