@@ -78,6 +78,7 @@ import {
   addNotificationMirrorListener,
   isNotifyListenerGranted,
   isNotifyMirrorEnabled,
+  replyToMirroredNotification,
 } from "../modules/invx-notify/src";
 import {
   addShareFilesListener,
@@ -946,6 +947,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return;
         }
         log(`speak ${text.trim().length} chars`);
+      },
+      onNotificationReply: async (reply) => {
+        if (!(await isNotifyMirrorEnabled())) {
+          log("notif reply denied");
+          return;
+        }
+        const result = await replyToMirroredNotification(
+          reply.notificationKey,
+          reply.text,
+        );
+        if (result.ok) {
+          log("notif reply sent");
+          return;
+        }
+        log(`notif reply failed: ${result.error ?? "unknown"}`);
       },
       onNoteUpsert: async (note) => {
         setNotes(

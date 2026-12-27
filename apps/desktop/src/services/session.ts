@@ -46,6 +46,7 @@ import {
   keyboardTextBody,
   noteDeleteBody,
   noteUpsertBody,
+  notificationReplyBody,
   parseAllowedUrl,
   parseFrame,
   parsePairHandshake,
@@ -120,6 +121,8 @@ export type SessionHandlers = {
       body: string;
       packageName?: string;
       when: number;
+      notificationKey?: string;
+      canReply?: boolean;
     },
     from: string,
   ) => void | Promise<void>;
@@ -883,11 +886,16 @@ export class SyncSession {
             body: payload.body,
             packageName: payload.packageName,
             when: payload.when,
+            notificationKey: payload.notificationKey,
+            canReply: payload.canReply,
           },
           body.from,
         );
         break;
       }
+      case "notification_reply":
+        this.handlers.onLog("drop: notification_reply is phone-only");
+        break;
       case "keyboard_status": {
         await this.handlers.onKeyboardStatus?.(payload.active, payload.mode);
         break;
@@ -1295,6 +1303,24 @@ export class SyncSession {
     const body = speakTextBody(this.local.deviceId, text, this.peer?.deviceId);
     if (!body) throw new Error("empty speak text");
     await this.sendBody(body);
+  }
+
+  /** Reply to a mirrored phone notification on the originating device. */
+  async sendNotificationReply(
+    reply: {
+      notificationKey: string;
+      text: string;
+      packageName?: string;
+    },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = notificationReplyBody(this.local.deviceId, reply, targetId);
+    if (!body) throw new Error("empty notification reply");
+    await this.sendEncryptedTo(targetId, peer, body);
   }
 
   /** Application-level ping for RTT measurement (desktop ts echoed by phone). */

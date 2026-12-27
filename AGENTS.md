@@ -176,6 +176,7 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - Local `desktop:build` loads gitignored `apps/desktop/src-tauri/updater.key` when `TAURI_SIGNING_PRIVATE_KEY` is unset (updater artifacts need the private key whenever the public key is configured).
 - Relay PairRoom must restore admitted sockets from WebSocket attachments after Durable Object hibernation; in-memory `sessions` alone is wiped on wake.
 - `device_status` (phone battery) must send only after a recent pong and ≤1/min per peer so offline relay queues are not filled; receivers drop samples older than ~2 minutes.
+- Notification replies reuse the Mirror to PC / Show phone notifications gates; `invx-notify` reply delivery needs a native rebuild.
 
 ### Sources used
 

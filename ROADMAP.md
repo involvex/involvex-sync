@@ -8,7 +8,6 @@ _(empty — pick the next item from Later or suggestions.md)_
 
 ## Later
 
-- [ ] B5. Interactive notification replies
 - [ ] C5. Clipboard rules / auto-actions
 - [ ] C1. Plugin / custom-command system
 - [ ] B4. Media session control
@@ -29,5 +28,6 @@ _(empty — pick the next item from Later or suggestions.md)_
 - [x] A6. Biometric/quick unlock for the secrets vault
 - [x] B1. Device status telemetry (battery, charging)
 - [x] B2. "Speak on phone" (TTS)
+- [x] B5. Interactive notification replies
 - [x] C3. Pairing with a short authentication string (SAS)
 - [x] Share clipboard history search/pin: free announcement draft in SHARE.md

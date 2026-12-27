@@ -109,7 +109,12 @@ InVx Termux package: `com.involvex.termux_app`.
 - Phone: `NotificationListenerService` + setting “Mirror to PC”.
 - Desktop: setting “Show phone notifications” → OS toast via
   `tauri-plugin-notification`.
-- Wire payload: encrypted `notification_mirror` (title, body, package?, when).
+- Wire payload: encrypted `notification_mirror` (title, body, package?, when,
+  optional `notificationKey` + `canReply`).
+- Replies (opt-in with the same gates): desktop Send tab lists recent mirrored
+  notifications that advertise a reply action and sends `notification_reply`
+  back to the originating phone. The phone delivers it via the notification
+  listener; dismissed or non-replyable notifications fail closed.
 
 ## Desktop tray
 

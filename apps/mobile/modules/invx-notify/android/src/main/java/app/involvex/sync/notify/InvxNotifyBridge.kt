@@ -13,6 +13,9 @@ object InvxNotifyBridge {
   @Volatile
   var onNotification: ((Map<String, Any?>) -> Unit)? = null
 
+  @Volatile
+  var listener: InvxNotifyListenerService? = null
+
   fun isMirrorEnabled(context: Context): Boolean {
     return context
       .getSharedPreferences(PREFS, Context.MODE_PRIVATE)

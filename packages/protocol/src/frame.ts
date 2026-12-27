@@ -25,6 +25,8 @@ import {
   MAX_KEYBOARD_TEXT_CHARS,
   MAX_NOTE_BODY_CHARS,
   MAX_NOTE_TITLE_CHARS,
+  MAX_NOTIFICATION_KEY_CHARS,
+  MAX_NOTIFICATION_REPLY_CHARS,
   MAX_REMOTE_COMMAND_CHARS,
   MAX_REMOTE_OUTPUT_CHARS,
   MAX_SECRET_LABEL_CHARS,
@@ -215,9 +217,15 @@ export function notificationMirrorBody(
     body: string;
     packageName?: string;
     when?: number;
+    notificationKey?: string;
+    canReply?: boolean;
   },
   to?: string,
 ): MessageBody {
+  const notificationKey = note.notificationKey
+    ?.trim()
+    .slice(0, MAX_NOTIFICATION_KEY_CHARS);
+  const canReply = Boolean(note.canReply) && Boolean(notificationKey);
   return createMessageBody(
     from,
     {
@@ -226,6 +234,35 @@ export function notificationMirrorBody(
       body: note.body.slice(0, 500),
       packageName: note.packageName,
       when: note.when ?? Date.now(),
+      ...(notificationKey ? { notificationKey } : {}),
+      ...(canReply ? { canReply: true } : {}),
+    },
+    to,
+  );
+}
+
+export function notificationReplyBody(
+  from: string,
+  reply: {
+    notificationKey: string;
+    text: string;
+    packageName?: string;
+  },
+  to?: string,
+): MessageBody | null {
+  const notificationKey = reply.notificationKey
+    .trim()
+    .slice(0, MAX_NOTIFICATION_KEY_CHARS);
+  const text = reply.text.trim().slice(0, MAX_NOTIFICATION_REPLY_CHARS);
+  if (!notificationKey || !text) return null;
+  const packageName = reply.packageName?.trim().slice(0, 200);
+  return createMessageBody(
+    from,
+    {
+      type: "notification_reply",
+      notificationKey,
+      text,
+      ...(packageName ? { packageName } : {}),
     },
     to,
   );

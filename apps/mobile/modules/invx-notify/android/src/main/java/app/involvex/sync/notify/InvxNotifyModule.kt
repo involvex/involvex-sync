@@ -56,5 +56,20 @@ class InvxNotifyModule : Module() {
       context.startActivity(intent)
       true
     }
+
+    AsyncFunction("replyToNotification") { notificationKey: String, text: String ->
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      if (!InvxNotifyBridge.isMirrorEnabled(context)) {
+        return@AsyncFunction mapOf("ok" to false, "error" to "mirror disabled")
+      }
+      val listener = InvxNotifyBridge.listener
+        ?: return@AsyncFunction mapOf("ok" to false, "error" to "listener not connected")
+      val (ok, error) = listener.replyToNotification(notificationKey, text)
+      if (ok) {
+        mapOf("ok" to true)
+      } else {
+        mapOf("ok" to false, "error" to error)
+      }
+    }
   }
 }
