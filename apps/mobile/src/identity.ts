@@ -106,23 +106,30 @@ export async function clearPeers(): Promise<void> {
   await SecureStore.deleteItemAsync(PEER);
 }
 
+let displayWrites: Promise<unknown> = Promise.resolve();
+
 /** Persist local nickname/colour without touching pairing keys. */
-export async function updatePeerDisplay(
+export function updatePeerDisplay(
   deviceId: string,
   display: { label?: string; color?: string },
 ): Promise<StoredPeer[]> {
-  const peers = await loadPeers();
-  const idx = peers.findIndex((p) => p.deviceId === deviceId);
-  if (idx < 0) return peers;
-  const current = peers[idx];
-  if (!current) return peers;
-  peers[idx] = {
-    ...current,
-    label: display.label,
-    color: display.color,
+  const write = async () => {
+    const peers = await loadPeers();
+    const idx = peers.findIndex((p) => p.deviceId === deviceId);
+    if (idx < 0) return peers;
+    const current = peers[idx];
+    if (!current) return peers;
+    peers[idx] = {
+      ...current,
+      label: display.label !== undefined ? display.label : current.label,
+      color: display.color !== undefined ? display.color : current.color,
+    };
+    await writePeers(peers);
+    return peers;
   };
-  await writePeers(peers);
-  return peers;
+  const result = displayWrites.then(write, write);
+  displayWrites = result.catch(() => undefined);
+  return result;
 }
 
 async function writePeers(peers: StoredPeer[]): Promise<void> {

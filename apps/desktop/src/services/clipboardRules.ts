@@ -118,6 +118,14 @@ function compilePattern(pattern: string): RegExp | null {
   }
 }
 
+export function isInvalidClipboardPattern(rule: ClipboardRule): boolean {
+  return (
+    rule.kind === "text" &&
+    rule.pattern !== "" &&
+    compilePattern(rule.pattern) === null
+  );
+}
+
 function textMatches(rule: ClipboardRule, text: string): boolean {
   if (!rule.pattern) return false;
   const re = compilePattern(rule.pattern);
@@ -131,7 +139,8 @@ function imageMatches(rule: ClipboardRule, rawBytes: number): boolean {
 }
 
 /**
- * First enabled matching rule wins. Invalid regex never matches.
+ * First enabled matching rule wins. An invalid skip or route pattern blocks
+ * auto-sync so a mistyped filter cannot forward the clipboard.
  * Default is allow (send to the active peer).
  */
 export function evaluateClipboardRules(
@@ -141,6 +150,13 @@ export function evaluateClipboardRules(
   for (const rule of rules) {
     if (!rule.enabled) continue;
     if (rule.kind !== input.kind) continue;
+    if (isInvalidClipboardPattern(rule) && rule.action !== "allow") {
+      return {
+        action: "skip",
+        ruleId: rule.id,
+        reason: "invalid clipboard rule regex",
+      };
+    }
     if (input.kind === "text") {
       if (!textMatches(rule, input.text)) continue;
     } else if (!imageMatches(rule, input.rawBytes)) {
@@ -152,12 +168,20 @@ export function evaluateClipboardRules(
         ruleId: rule.id,
         reason:
           input.kind === "image"
-            ? `image exceeds ${rule.maxImageBytes ?? "rule"} bytes`
+            ? rule.maxImageBytes != null
+              ? `image exceeds ${rule.maxImageBytes} bytes`
+              : "all images"
             : `matched /${rule.pattern || ".*"}/`,
       };
     }
     if (rule.action === "route") {
-      if (!rule.targetPeerId) continue;
+      if (!rule.targetPeerId) {
+        return {
+          action: "skip",
+          ruleId: rule.id,
+          reason: "clipboard rule has no target peer",
+        };
+      }
       return {
         action: "route",
         ruleId: rule.id,

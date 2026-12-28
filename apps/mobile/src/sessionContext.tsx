@@ -116,7 +116,11 @@ import {
   savePeer,
   updatePeerDisplay,
 } from "./identity";
-import { parsePeerColor, peerDisplayName } from "./peerDisplay";
+import {
+  parsePeerColor,
+  peerDisplayName,
+  sanitizePeerLabel,
+} from "./peerDisplay";
 import {
   defaultMobileAppSettings,
   loadAppSettings,
@@ -1995,9 +1999,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const list = await updatePeerDisplay(deviceId, {
       label:
         typeof display.label === "string"
-          ? display.label.slice(0, 40)
+          ? (sanitizePeerLabel(display.label) ?? "")
           : undefined,
-      color: parsePeerColor(display.color),
+      color:
+        display.color !== undefined
+          ? (parsePeerColor(display.color) ?? "")
+          : undefined,
     });
     setPeers(list);
   }

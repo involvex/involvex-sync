@@ -70,6 +70,7 @@ import {
   type ClipboardRule,
   createClipboardRule,
   evaluateClipboardRules,
+  isInvalidClipboardPattern,
   loadClipboardRules,
   saveClipboardRules,
 } from "./services/clipboardRules";
@@ -2607,6 +2608,12 @@ export default function App() {
           });
           if (decision.action === "skip") {
             log(`auto clipboard skip (${decision.reason})`);
+            if (
+              decision.reason === "invalid clipboard rule regex" ||
+              decision.reason === "clipboard rule has no target peer"
+            ) {
+              toast(`Clipboard not sent: ${decision.reason}`, "err");
+            }
             return;
           }
           if (decision.action === "route") {
@@ -2619,6 +2626,7 @@ export default function App() {
               log(`auto clipboard text → ${decision.targetPeerId}`);
             } catch (e) {
               log(`auto clipboard route failed: ${String(e)}`);
+              toast(`Clipboard not sent: ${String(e)}`, "err");
             }
             return;
           }
@@ -2663,6 +2671,9 @@ export default function App() {
         if (ruleDecision.action === "skip") {
           lastImageSizeKey = key;
           log(`auto clipboard image skip (${ruleDecision.reason})`);
+          if (ruleDecision.reason === "clipboard rule has no target peer") {
+            toast(`Clipboard not sent: ${ruleDecision.reason}`, "err");
+          }
           return;
         }
         const rgba = await img.rgba();
@@ -2683,6 +2694,7 @@ export default function App() {
             log(`auto clipboard image → ${ruleDecision.targetPeerId}`);
           } catch (e) {
             log(`auto clipboard image route failed: ${String(e)}`);
+            toast(`Clipboard image not sent: ${String(e)}`, "err");
           }
           return;
         }
@@ -2713,6 +2725,7 @@ export default function App() {
     settings.autoClipboardImages,
     log,
     pushHistory,
+    toast,
   ]);
 
   /** Add or refresh one pairing in the list; `active` makes it the send target. */
@@ -5353,6 +5366,7 @@ export default function App() {
                           value={rule.pattern}
                           placeholder="Regex, e.g. ^otp:"
                           aria-label="Rule pattern"
+                          aria-invalid={isInvalidClipboardPattern(rule)}
                           onChange={(e) => {
                             const next = saveClipboardRules(
                               clipboardRules.map((row) =>
@@ -5369,7 +5383,7 @@ export default function App() {
                           type="number"
                           min={1}
                           value={rule.maxImageBytes ?? ""}
-                          placeholder="Skip above raw bytes"
+                          placeholder="All images (or bytes above)"
                           aria-label="Max image bytes"
                           onChange={(e) => {
                             const n = Number(e.target.value);
@@ -5431,6 +5445,14 @@ export default function App() {
                           }}
                         >
                           <option value="">Choose peer</option>
+                          {rule.targetPeerId &&
+                          !peers.some(
+                            (p) => p.deviceId === rule.targetPeerId,
+                          ) ? (
+                            <option value={rule.targetPeerId} disabled>
+                              Removed device
+                            </option>
+                          ) : null}
                           {peers.map((p) => (
                             <option key={p.deviceId} value={p.deviceId}>
                               {peerDisplayName(p)}
@@ -5450,6 +5472,30 @@ export default function App() {
                       >
                         Remove
                       </button>
+                      {isInvalidClipboardPattern(rule) ? (
+                        <p className="small rule-note" role="alert">
+                          Invalid regular expression.
+                          {rule.enabled && rule.action !== "allow"
+                            ? " Text auto-sync is paused until you fix or disable this rule."
+                            : ""}
+                        </p>
+                      ) : null}
+                      {rule.action === "route" &&
+                      !peers.some((p) => p.deviceId === rule.targetPeerId) ? (
+                        <p className="small rule-note">
+                          {rule.targetPeerId
+                            ? "The target device was removed."
+                            : "Choose a target device."}{" "}
+                          Matching clipboard content will not be sent.
+                        </p>
+                      ) : null}
+                      {rule.kind === "image" ? (
+                        <p className="muted small rule-note">
+                          {rule.maxImageBytes != null
+                            ? `Applies to images larger than ${rule.maxImageBytes} raw bytes.`
+                            : "Applies to all images. Enter a size in raw bytes to limit this rule."}
+                        </p>
+                      ) : null}
                     </li>
                   ))}
                 </ul>

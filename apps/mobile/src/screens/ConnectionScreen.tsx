@@ -5,6 +5,7 @@ import {
   KeyboardScreen,
   useScrollInputOnFocus,
 } from "../components/KeyboardScreen";
+import { PeerNicknameInput } from "../components/PeerNicknameInput";
 import { useSession } from "../sessionContext";
 import { useTheme } from "../themeContext";
 import { type TransportMode } from "../transport";
@@ -312,19 +313,12 @@ export function ConnectionScreen({ onOpenSettings }: Props) {
                     {open ? `connected (${path ?? "?"})` : "offline"}
                     {p.host ? ` · ${p.host}:${p.port ?? 17391}` : ""}
                   </Text>
-                  <TextInput
-                    style={styles.input}
-                    value={p.label ?? ""}
-                    placeholder={`Nickname for ${p.name}`}
-                    placeholderTextColor={colors.placeholder}
-                    onChangeText={(label) => {
-                      void onUpdatePeerDisplay(p.deviceId, {
-                        label,
-                        color: p.color,
-                      });
-                    }}
-                    autoCapitalize="none"
-                    accessibilityLabel={`Nickname for ${p.name}`}
+                  <PeerNicknameInput
+                    name={p.name}
+                    label={p.label}
+                    onSave={(label) =>
+                      onUpdatePeerDisplay(p.deviceId, { label })
+                    }
                   />
                   <View style={styles.peerColorRow}>
                     {PEER_COLOR_IDS.map((id) => (
@@ -334,7 +328,6 @@ export function ConnectionScreen({ onOpenSettings }: Props) {
                         accessibilityLabel={`Colour ${id}`}
                         onPress={() => {
                           void onUpdatePeerDisplay(p.deviceId, {
-                            label: p.label,
                             color: parsePeerColor(p.color) === id ? "" : id,
                           });
                         }}

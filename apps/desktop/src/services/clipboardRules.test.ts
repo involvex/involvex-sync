@@ -102,6 +102,26 @@ describe("evaluateClipboardRules", () => {
     });
     expect(
       evaluateClipboardRules([rule], { kind: "text", text: "anything" }),
+    ).toMatchObject({ action: "skip", ruleId: "bad" });
+    expect(
+      evaluateClipboardRules([{ ...rule, enabled: false }], {
+        kind: "text",
+        text: "anything",
+      }),
+    ).toEqual({ action: "allow" });
+  });
+
+  test("skips matching clipboard when a route rule has no target", () => {
+    const rule = createClipboardRule({
+      id: "no-target",
+      pattern: "^work:",
+      action: "route",
+    });
+    expect(
+      evaluateClipboardRules([rule], { kind: "text", text: "work: notes" }),
+    ).toMatchObject({ action: "skip", ruleId: "no-target" });
+    expect(
+      evaluateClipboardRules([rule], { kind: "text", text: "other" }),
     ).toEqual({ action: "allow" });
   });
 });
