@@ -23,6 +23,10 @@ export type StoredPeer = {
   /** Last LAN address this peer was reached on. */
   host?: string;
   port?: number;
+  /** Local display nickname; never used for routing. */
+  label?: string;
+  /** Local chip colour token (`forest` / `amber` / …). */
+  color?: string;
 };
 
 export function toDeviceKeys(stored: StoredDeviceKeys): DeviceKeys {
@@ -100,6 +104,32 @@ export async function removePeer(deviceId: string): Promise<StoredPeer[]> {
 export async function clearPeers(): Promise<void> {
   await SecureStore.deleteItemAsync(PEERS);
   await SecureStore.deleteItemAsync(PEER);
+}
+
+let displayWrites: Promise<unknown> = Promise.resolve();
+
+/** Persist local nickname/colour without touching pairing keys. */
+export function updatePeerDisplay(
+  deviceId: string,
+  display: { label?: string; color?: string },
+): Promise<StoredPeer[]> {
+  const write = async () => {
+    const peers = await loadPeers();
+    const idx = peers.findIndex((p) => p.deviceId === deviceId);
+    if (idx < 0) return peers;
+    const current = peers[idx];
+    if (!current) return peers;
+    peers[idx] = {
+      ...current,
+      label: display.label !== undefined ? display.label : current.label,
+      color: display.color !== undefined ? display.color : current.color,
+    };
+    await writePeers(peers);
+    return peers;
+  };
+  const result = displayWrites.then(write, write);
+  displayWrites = result.catch(() => undefined);
+  return result;
 }
 
 async function writePeers(peers: StoredPeer[]): Promise<void> {

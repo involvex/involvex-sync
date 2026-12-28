@@ -393,6 +393,25 @@ describe("SyncSession peer routing", () => {
     expect(decryptFrame(frame!, b, peerKeys(desk)).ok).toBe(false);
   });
 
+  test("sendClipboardTo seals for the named peer without switching active", async () => {
+    const { session, desk } = harness();
+    const a = generateDeviceKeys();
+    const b = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone"), peer(b, "Laptop")]);
+    session.setActivePeer(a.deviceId);
+    await identifyOn(session, a, desk, 3);
+    await identifyOn(session, b, desk, 8);
+
+    await session.sendClipboardTo(b.deviceId, "routed");
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].cmd).toBe("ws_send_to");
+    expect(sent[0].connId).toBe(8);
+    const frame = parseFrame(sent[0].message);
+    expect(decryptFrame(frame!, b, peerKeys(desk))).toMatchObject({ ok: true });
+    expect(decryptFrame(frame!, a, peerKeys(desk)).ok).toBe(false);
+  });
+
   test("switching the active peer re-targets outbound frames", async () => {
     const { session, desk } = harness();
     const a = generateDeviceKeys();

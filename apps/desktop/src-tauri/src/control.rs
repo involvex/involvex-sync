@@ -31,6 +31,10 @@ pub struct ControlSnapshot {
 pub struct ControlPeer {
     pub device_id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     pub connected: bool,
     #[serde(default)]
     pub rtt_ms: Option<u32>,

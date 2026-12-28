@@ -177,6 +177,7 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - Relay PairRoom must restore admitted sockets from WebSocket attachments after Durable Object hibernation; in-memory `sessions` alone is wiped on wake.
 - `device_status` (phone battery) must send only after a recent pong and ≤1/min per peer so offline relay queues are not filled; receivers drop samples older than ~2 minutes.
 - Notification replies reuse the Mirror to PC / Show phone notifications gates; `invx-notify` reply delivery needs a native rebuild.
+- Peer `label` / `color` are local display fields; routing still uses `deviceId`. Clipboard auto-sync rules (`invx.clipboard.rules`) may skip or route, never auto-open URLs.
 
 ### Sources used
 

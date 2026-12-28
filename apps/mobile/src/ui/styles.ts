@@ -367,6 +367,15 @@ export function makeStyles(c: ThemeColors) {
       fontSize: 14,
     },
     peerActions: { flexDirection: "row", gap: 12, alignItems: "center" },
+    peerColorRow: { flexDirection: "row", gap: 8, marginTop: 6 },
+    peerColorDot: {
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      borderWidth: 2,
+      borderColor: "transparent",
+    },
+    peerColorDotOn: { borderColor: c.onSurface },
     chevron: { color: c.onSurfaceVariant, fontSize: 16 },
     // Pill Buttons
     btn: {

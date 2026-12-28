@@ -28,6 +28,11 @@ import {
 import { ActionTile } from "../components/ui/ActionTile";
 import { Chip } from "../components/ui/Chip";
 import { Snackbar } from "../components/ui/Snackbar";
+import {
+  parsePeerColor,
+  PEER_COLOR_HEX,
+  peerDisplayName,
+} from "../peerDisplay";
 import { useSession } from "../sessionContext";
 import { useTheme } from "../themeContext";
 import { makeStyles } from "../ui/styles";
@@ -392,13 +397,17 @@ export function HomeScreen({ onOpenSettings }: Props) {
                         ? "desktop-windows"
                         : "smartphone"
                     }
-                    iconColor={
-                      pPath === "relay" ? colors.secondary : colors.onSurface
-                    }
-                    label={`${p.name}${suffix}`}
+                    iconColor={(() => {
+                      const chip = parsePeerColor(p.color);
+                      if (chip) return PEER_COLOR_HEX[chip];
+                      return pPath === "relay"
+                        ? colors.secondary
+                        : colors.onSurface;
+                    })()}
+                    label={`${peerDisplayName(p)}${suffix}`}
                     onPress={() => {
                       onUsePeer(p.deviceId);
-                      showToast(`Active peer: ${p.name}`);
+                      showToast(`Active peer: ${peerDisplayName(p)}`);
                     }}
                   />
                 );
@@ -412,7 +421,7 @@ export function HomeScreen({ onOpenSettings }: Props) {
           <View style={styles.headerRow}>
             <Text style={styles.h2}>Quick send</Text>
             <Text style={styles.monoAccent}>
-              {peer ? `→ ${peer.name}` : "No peer"}
+              {peer ? `→ ${peerDisplayName(peer)}` : "No peer"}
             </Text>
           </View>
           <TextInput
@@ -420,7 +429,7 @@ export function HomeScreen({ onOpenSettings }: Props) {
             multiline
             placeholder={
               peer
-                ? `Paste a link or snippet to send to ${peer.name}…`
+                ? `Paste a link or snippet to send to ${peerDisplayName(peer)}…`
                 : "Paste a link or snippet…"
             }
             placeholderTextColor={colors.placeholder}

@@ -38,6 +38,12 @@ pub struct StoredPeer {
     pub host: Option<String>,
     #[serde(default)]
     pub port: Option<u16>,
+    /// Local display nickname; never used for routing.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Local chip colour token.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -127,14 +133,44 @@ pub fn load_peers() -> Result<PeerList, KeyError> {
     Ok(PeerList { peers, migrated })
 }
 
+fn nonempty(value: &Option<String>) -> Option<String> {
+    value
+        .as_ref()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 pub fn save_peer(peer: &StoredPeer) -> Result<Vec<StoredPeer>, KeyError> {
     let mut peers = load_peers()?.peers;
     if let Some(existing) = peers.iter_mut().find(|p| p.device_id == peer.device_id) {
-        *existing = peer.clone();
+        // Pairing reconnects omit local display fields — keep the nickname/colour.
+        let mut next = peer.clone();
+        if next.label.is_none() {
+            next.label = existing.label.clone();
+        }
+        if next.color.is_none() {
+            next.color = existing.color.clone();
+        }
+        *existing = next;
     } else {
         peers.push(peer.clone());
     }
     write_peers(&peers)?;
+    Ok(peers)
+}
+
+/// Set local nickname/colour. Empty strings clear the field.
+pub fn update_peer_display(
+    device_id: &str,
+    label: Option<String>,
+    color: Option<String>,
+) -> Result<Vec<StoredPeer>, KeyError> {
+    let mut peers = load_peers()?.peers;
+    if let Some(existing) = peers.iter_mut().find(|p| p.device_id == device_id) {
+        existing.label = nonempty(&label);
+        existing.color = nonempty(&color);
+        write_peers(&peers)?;
+    }
     Ok(peers)
 }
 
@@ -195,6 +231,8 @@ mod tests {
             x25519_public_key: format!("x-{id}"),
             host: None,
             port: None,
+            label: None,
+            color: None,
         }
     }
 
@@ -223,6 +261,21 @@ mod tests {
         let back: StoredPeer = serde_json::from_str(legacy).expect("deserialize");
         assert_eq!(back.device_id, "a");
         assert!(back.host.is_none());
+        assert!(back.label.is_none());
+        assert!(back.color.is_none());
+    }
+
+    #[test]
+    fn peer_json_round_trips_local_display_fields() {
+        let labeled = StoredPeer {
+            label: Some("Work phone".into()),
+            color: Some("forest".into()),
+            ..peer("c")
+        };
+        let back: StoredPeer =
+            serde_json::from_str(&serde_json::to_string(&labeled).expect("ser")).expect("deser");
+        assert_eq!(back.label.as_deref(), Some("Work phone"));
+        assert_eq!(back.color.as_deref(), Some("forest"));
     }
 
     #[test]

@@ -114,7 +114,13 @@ import {
   loadPeers,
   removePeer,
   savePeer,
+  updatePeerDisplay,
 } from "./identity";
+import {
+  parsePeerColor,
+  peerDisplayName,
+  sanitizePeerLabel,
+} from "./peerDisplay";
 import {
   defaultMobileAppSettings,
   loadAppSettings,
@@ -307,6 +313,10 @@ export type SessionContextValue = {
   onUnpairAll: () => Promise<void>;
   onUsePeer: (deviceId: string) => void;
   onConnectPeer: (deviceId: string) => void;
+  onUpdatePeerDisplay: (
+    deviceId: string,
+    display: { label?: string; color?: string },
+  ) => Promise<void>;
   copyPairingJson: () => Promise<void>;
   sendClipboardLink: () => Promise<void>;
   sendQuickText: (
@@ -1979,7 +1989,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setActivePeerId(deviceId);
     sessionRef.current?.setActivePeer(deviceId);
     const chosen = peers.find((p) => p.deviceId === deviceId);
-    if (chosen) log(`target ${chosen.name}`);
+    if (chosen) log(`target ${peerDisplayName(chosen)}`);
+  }
+
+  async function onUpdatePeerDisplay(
+    deviceId: string,
+    display: { label?: string; color?: string },
+  ): Promise<void> {
+    const list = await updatePeerDisplay(deviceId, {
+      label:
+        typeof display.label === "string"
+          ? (sanitizePeerLabel(display.label) ?? "")
+          : undefined,
+      color:
+        display.color !== undefined
+          ? (parsePeerColor(display.color) ?? "")
+          : undefined,
+    });
+    setPeers(list);
   }
 
   function onConnectPeer(deviceId: string): void {
@@ -2813,6 +2840,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     onUnpairAll,
     onUsePeer,
     onConnectPeer,
+    onUpdatePeerDisplay,
     copyPairingJson,
     sendClipboardLink,
     sendQuickText,
