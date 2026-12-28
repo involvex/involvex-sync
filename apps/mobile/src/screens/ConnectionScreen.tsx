@@ -8,6 +8,12 @@ import {
 import { useSession } from "../sessionContext";
 import { useTheme } from "../themeContext";
 import { type TransportMode } from "../transport";
+import {
+  PEER_COLOR_HEX,
+  PEER_COLOR_IDS,
+  parsePeerColor,
+  peerDisplayName,
+} from "../peerDisplay";
 import { makeStyles } from "../ui/styles";
 
 type Props = {
@@ -46,6 +52,7 @@ export function ConnectionScreen({ onOpenSettings }: Props) {
     onUnpairAll,
     onUsePeer,
     onConnectPeer,
+    onUpdatePeerDisplay,
     showAdvanced,
     setShowAdvanced,
     pairingJson,
@@ -286,13 +293,61 @@ export function ConnectionScreen({ onOpenSettings }: Props) {
               <View key={p.deviceId} style={styles.peerRow}>
                 <View style={styles.peerInfo}>
                   <Text style={styles.peerName}>
-                    {p.name}
+                    {parsePeerColor(p.color) ? (
+                      <Text
+                        style={{
+                          color: PEER_COLOR_HEX[parsePeerColor(p.color)!],
+                        }}
+                      >
+                        ●{" "}
+                      </Text>
+                    ) : null}
+                    {peerDisplayName(p)}
                     {p.deviceId === peer?.deviceId ? " · active" : ""}
                   </Text>
+                  {p.label ? (
+                    <Text style={styles.muted}>Paired as {p.name}</Text>
+                  ) : null}
                   <Text style={styles.muted}>
                     {open ? `connected (${path ?? "?"})` : "offline"}
                     {p.host ? ` · ${p.host}:${p.port ?? 17391}` : ""}
                   </Text>
+                  <TextInput
+                    style={styles.input}
+                    value={p.label ?? ""}
+                    placeholder={`Nickname for ${p.name}`}
+                    placeholderTextColor={colors.placeholder}
+                    onChangeText={(label) => {
+                      void onUpdatePeerDisplay(p.deviceId, {
+                        label,
+                        color: p.color,
+                      });
+                    }}
+                    autoCapitalize="none"
+                    accessibilityLabel={`Nickname for ${p.name}`}
+                  />
+                  <View style={styles.peerColorRow}>
+                    {PEER_COLOR_IDS.map((id) => (
+                      <Pressable
+                        key={id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Colour ${id}`}
+                        onPress={() => {
+                          void onUpdatePeerDisplay(p.deviceId, {
+                            label: p.label,
+                            color: parsePeerColor(p.color) === id ? "" : id,
+                          });
+                        }}
+                        style={[
+                          styles.peerColorDot,
+                          { backgroundColor: PEER_COLOR_HEX[id] },
+                          parsePeerColor(p.color) === id
+                            ? styles.peerColorDotOn
+                            : null,
+                        ]}
+                      />
+                    ))}
+                  </View>
                 </View>
                 <View style={styles.peerActions}>
                   {p.deviceId !== peer?.deviceId ? (

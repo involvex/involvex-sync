@@ -925,6 +925,93 @@ body {
   margin: 2px 0 0;
 }
 
+.peer-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--outline-variant);
+  flex-shrink: 0;
+}
+
+.peer-color-forest,
+.peer-color-btn.peer-color-forest {
+  background: #2f6b4f;
+}
+.peer-color-amber,
+.peer-color-btn.peer-color-amber {
+  background: #c4841d;
+}
+.peer-color-slate,
+.peer-color-btn.peer-color-slate {
+  background: #5b6b7a;
+}
+.peer-color-rose,
+.peer-color-btn.peer-color-rose {
+  background: #b14d6a;
+}
+.peer-color-sky,
+.peer-color-btn.peer-color-sky {
+  background: #2f6f9f;
+}
+.peer-color-violet,
+.peer-color-btn.peer-color-violet {
+  background: #6b4ea3;
+}
+
+.peer-display-edit {
+  margin-top: var(--gutter-sm);
+}
+
+.peer-color-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.peer-color-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+
+.peer-color-btn.on {
+  border-color: var(--on-surface);
+}
+
+.rule-list {
+  list-style: none;
+  margin: var(--gutter-md) 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gutter-sm);
+}
+
+.rule-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gutter-sm);
+  align-items: center;
+  padding: var(--gutter-sm);
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 55%, transparent);
+  border-radius: var(--radius-md);
+}
+
+.rule-list input[type="checkbox"] {
+  width: auto;
+}
+
+.rule-list input,
+.rule-list select {
+  width: auto;
+  min-width: 8rem;
+  flex: 1;
+}
+
 /* Form Controls */
 input,
 textarea,

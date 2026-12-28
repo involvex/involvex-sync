@@ -31,6 +31,8 @@ type Status = {
 type ControlPeer = {
   deviceId: string;
   name: string;
+  label?: string | null;
+  color?: string | null;
   connected: boolean;
   rttMs?: number | null;
   batteryPercent?: number | null;
@@ -436,8 +438,9 @@ async function main(): Promise<void> {
         p.batteryPercent != null
           ? `\tbattery ${p.batteryPercent}%${p.charging ? " charging" : ""}`
           : "";
+      const shown = p.label?.trim() || p.name;
       console.log(
-        `${p.connected ? "●" : "○"} ${p.name}\t${p.deviceId}${rtt}${batt}`,
+        `${p.connected ? "●" : "○"} ${shown}\t${p.deviceId}${rtt}${batt}`,
       );
     }
     return;

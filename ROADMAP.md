@@ -8,7 +8,6 @@ _(empty — pick the next item from Later or suggestions.md)_
 
 ## Later
 
-- [ ] C5. Clipboard rules / auto-actions
 - [ ] C1. Plugin / custom-command system
 - [ ] B4. Media session control
 - [ ] C2. Interactive remote terminal
@@ -29,5 +28,7 @@ _(empty — pick the next item from Later or suggestions.md)_
 - [x] B1. Device status telemetry (battery, charging)
 - [x] B2. "Speak on phone" (TTS)
 - [x] B5. Interactive notification replies
+- [x] A2. Device nicknames, colours and status in the tray
+- [x] C5. Clipboard rules / auto-actions
 - [x] C3. Pairing with a short authentication string (SAS)
 - [x] Share clipboard history search/pin: free announcement draft in SHARE.md

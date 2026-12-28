@@ -17,6 +17,10 @@ export type StoredPeer = {
   /** Last LAN address this peer was reached on. */
   host?: string;
   port?: number;
+  /** Local display nickname; never used for routing. */
+  label?: string;
+  /** Local chip colour token (`forest` / `amber` / …). */
+  color?: string;
 };
 
 export async function ensureLocalIdentity(
@@ -74,4 +78,16 @@ export async function touchPeer(
   port: number,
 ): Promise<void> {
   await invoke("touch_peer", { deviceId, host, port });
+}
+
+/** Persist local nickname/colour without touching pairing keys. */
+export async function updatePeerDisplay(
+  deviceId: string,
+  display: { label?: string; color?: string },
+): Promise<StoredPeer[]> {
+  return invoke<StoredPeer[]>("update_peer_display", {
+    deviceId,
+    label: display.label ?? "",
+    color: display.color ?? "",
+  });
 }

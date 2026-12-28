@@ -44,7 +44,7 @@ Wire a search field into the desktop **History** tab and the mobile Home screen,
 plus `isync clipboard history --query <text>`. Pins stay local (like image
 history) so nothing new goes on the wire.
 
-### A2. Device nicknames, colours and status in the tray — **S**
+### A2. Device nicknames, colours and status in the tray — **S** — done
 
 `StoredPeer` (`apps/desktop/src/services/identity.ts`) has only `name` and
 `deviceId`. Add an editable `label` + `color`, show it in the Connection tab,
@@ -164,7 +164,7 @@ from zero. Add an offset/ACK to `file_chunk`, a resume token on `file_offer`,
 plus settings for "LAN only for files" and an over-relay bandwidth cap. Keep
 the 100 MiB soft cap and relay frame limits.
 
-### C5. Clipboard rules / auto-actions — **M**
+### C5. Clipboard rules / auto-actions — **M** — done
 
 A small rule engine (regex → action) on the desktop: e.g. URLs from a domain
 open immediately, text with a prefix goes to a specific peer, images above N

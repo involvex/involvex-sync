@@ -126,6 +126,16 @@ fn save_peer(peer: StoredPeer) -> Result<Vec<keys::StoredPeer>, String> {
     keys::save_peer(&peer).map_err(|e| e.to_string())
 }
 
+/// Local nickname/colour for one paired device.
+#[tauri::command]
+fn update_peer_display(
+    device_id: String,
+    label: String,
+    color: String,
+) -> Result<Vec<keys::StoredPeer>, String> {
+    keys::update_peer_display(&device_id, Some(label), Some(color)).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn remove_peer(device_id: String) -> Result<Vec<keys::StoredPeer>, String> {
     keys::remove_peer(&device_id).map_err(|e| e.to_string())
@@ -598,6 +608,7 @@ pub fn run() {
             save_device_keys,
             load_peers,
             save_peer,
+            update_peer_display,
             remove_peer,
             clear_peer,
             load_vault_key,

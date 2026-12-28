@@ -67,6 +67,13 @@ import {
   type ClipboardHistoryEntry,
 } from "./services/clipboardHistory";
 import {
+  type ClipboardRule,
+  createClipboardRule,
+  evaluateClipboardRules,
+  loadClipboardRules,
+  saveClipboardRules,
+} from "./services/clipboardRules";
+import {
   type StoredDeviceKeys,
   type StoredPeer,
   clearPeers,
@@ -75,7 +82,14 @@ import {
   removePeer,
   savePeer,
   toDeviceKeys,
+  updatePeerDisplay,
 } from "./services/identity";
+import {
+  PEER_COLOR_IDS,
+  parsePeerColor,
+  peerDisplayName,
+  sanitizePeerLabel,
+} from "./services/peerDisplay";
 import {
   upsertMirroredNotification,
   type MirroredNotificationRow,
@@ -390,6 +404,11 @@ export default function App() {
   );
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const [clipboardRules, setClipboardRules] = useState<ClipboardRule[]>(() =>
+    loadClipboardRules(),
+  );
+  const clipboardRulesRef = useRef(clipboardRules);
+  clipboardRulesRef.current = clipboardRules;
   const [keyboardText, setKeyboardText] = useState("");
   const [phoneKeyboardActive, setPhoneKeyboardActive] = useState(false);
   const [phoneKeyboardMode, setPhoneKeyboardMode] = useState<
@@ -1644,6 +1663,8 @@ export default function App() {
         return {
           deviceId: p.deviceId,
           name: p.name,
+          label: p.label,
+          color: p.color,
           connected:
             s?.connIdFor(p.deviceId) !== undefined ||
             (live && p.deviceId === activePeerId) ||
@@ -1681,8 +1702,8 @@ export default function App() {
       log(`control snapshot: ${String(err)}`),
     );
 
-    const activeName =
-      peers.find((p) => p.deviceId === activePeerId)?.name ?? "peer";
+    const activePeer = peers.find((p) => p.deviceId === activePeerId);
+    const activeName = activePeer ? peerDisplayName(activePeer) : "peer";
     const battPart = activeBattery
       ? ` · ${activeBattery.batteryPercent}%${activeBattery.charging ? " ⚡" : ""}`
       : "";
@@ -2579,6 +2600,28 @@ export default function App() {
         if (text && text !== lastText) {
           lastText = text;
           lastImageSizeKey = "";
+          // Clipboard sync never auto-opens URLs — rules may skip or route only.
+          const decision = evaluateClipboardRules(clipboardRulesRef.current, {
+            kind: "text",
+            text,
+          });
+          if (decision.action === "skip") {
+            log(`auto clipboard skip (${decision.reason})`);
+            return;
+          }
+          if (decision.action === "route") {
+            try {
+              await sessionRef.current.sendClipboardTo(
+                decision.targetPeerId,
+                text,
+              );
+              pushHistory(text, "out");
+              log(`auto clipboard text → ${decision.targetPeerId}`);
+            } catch (e) {
+              log(`auto clipboard route failed: ${String(e)}`);
+            }
+            return;
+          }
           await sessionRef.current.sendClipboard(text);
           pushHistory(text, "out");
           log("auto clipboard text → phone");
@@ -2613,6 +2656,15 @@ export default function App() {
           }
           return;
         }
+        const ruleDecision = evaluateClipboardRules(clipboardRulesRef.current, {
+          kind: "image",
+          rawBytes,
+        });
+        if (ruleDecision.action === "skip") {
+          lastImageSizeKey = key;
+          log(`auto clipboard image skip (${ruleDecision.reason})`);
+          return;
+        }
         const rgba = await img.rgba();
         lastImageSizeKey = key;
         lastText = "";
@@ -2622,6 +2674,18 @@ export default function App() {
           size.width,
           size.height,
         );
+        if (ruleDecision.action === "route") {
+          try {
+            await sessionRef.current.sendClipboardImage(encoded, {
+              toPeerId: ruleDecision.targetPeerId,
+            });
+            pushHistory("[Image]", "out", { kind: "image" });
+            log(`auto clipboard image → ${ruleDecision.targetPeerId}`);
+          } catch (e) {
+            log(`auto clipboard image route failed: ${String(e)}`);
+          }
+          return;
+        }
         await sessionRef.current.sendClipboardImage(encoded);
         pushHistory("[Image]", "out", { kind: "image" });
         log("auto clipboard image → phone");
@@ -3506,8 +3570,12 @@ export default function App() {
                     >
                       {peerIconName(p.deviceType)}
                     </span>
+                    <span
+                      className={`peer-swatch${p.color ? ` peer-color-${parsePeerColor(p.color) ?? ""}` : ""}`}
+                      aria-hidden
+                    />
                     <span>
-                      {p.name}
+                      {peerDisplayName(p)}
                       {path ? ` · ${path === "lan" ? "LAN" : "Relay"}` : ""}
                     </span>
                   </button>
@@ -3546,9 +3614,9 @@ export default function App() {
               <span className={`pill ${peerReachable ? "live" : ""}`}>
                 <span className="dot" />
                 {activePeerPath === "lan"
-                  ? `Live · ${lan?.status.peerAddr ?? peer?.name}`
+                  ? `Live · ${lan?.status.peerAddr ?? (peer ? peerDisplayName(peer) : "peer")}`
                   : activePeerPath === "relay"
-                    ? `Relay · ${peer?.name ?? "peer"}`
+                    ? `Relay · ${peer ? peerDisplayName(peer) : "peer"}`
                     : peers.length > 1
                       ? `${peers.length} devices · offline`
                       : peer
@@ -3666,12 +3734,12 @@ export default function App() {
                         const id = e.target.value;
                         setActivePeerId(id || null);
                         const chosen = peers.find((p) => p.deviceId === id);
-                        if (chosen) log(`target ${chosen.name}`);
+                        if (chosen) log(`target ${peerDisplayName(chosen)}`);
                       }}
                     >
                       {peers.map((p) => (
                         <option key={p.deviceId} value={p.deviceId}>
-                          {p.name} ({p.deviceType})
+                          {peerDisplayName(p)} ({p.deviceType})
                         </option>
                       ))}
                     </select>
@@ -3693,11 +3761,74 @@ export default function App() {
                           className={isActive ? "on" : undefined}
                         >
                           <div>
-                            <strong>{p.name}</strong> ({p.deviceType})
+                            <strong>
+                              <span
+                                className={`peer-swatch${p.color ? ` peer-color-${parsePeerColor(p.color) ?? ""}` : ""}`}
+                                aria-hidden
+                              />{" "}
+                              {peerDisplayName(p)}
+                            </strong>{" "}
+                            ({p.deviceType})
                             {isActive ? (
                               <span className="tag">active</span>
                             ) : null}
+                            {p.label ? (
+                              <p className="muted small">Paired as {p.name}</p>
+                            ) : null}
                             <p className="mono small">{p.deviceId}</p>
+                            <label className="stack peer-display-edit">
+                              Nickname
+                              <input
+                                value={p.label ?? ""}
+                                maxLength={40}
+                                placeholder={p.name}
+                                aria-label={`Nickname for ${p.name}`}
+                                onChange={(e) => {
+                                  const label = e.target.value;
+                                  setPeers((prev) =>
+                                    prev.map((row) =>
+                                      row.deviceId === p.deviceId
+                                        ? { ...row, label }
+                                        : row,
+                                    ),
+                                  );
+                                }}
+                                onBlur={(e) => {
+                                  const label = sanitizePeerLabel(
+                                    e.target.value,
+                                  );
+                                  void updatePeerDisplay(p.deviceId, {
+                                    label,
+                                    color: parsePeerColor(p.color),
+                                  }).then((list) => setPeers(list));
+                                }}
+                              />
+                            </label>
+                            <div
+                              className="peer-color-row"
+                              role="group"
+                              aria-label={`Colour for ${peerDisplayName(p)}`}
+                            >
+                              {PEER_COLOR_IDS.map((id) => (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  className={`peer-color-btn peer-color-${id}${parsePeerColor(p.color) === id ? " on" : ""}`}
+                                  aria-pressed={parsePeerColor(p.color) === id}
+                                  aria-label={id}
+                                  onClick={() => {
+                                    const color =
+                                      parsePeerColor(p.color) === id
+                                        ? undefined
+                                        : id;
+                                    void updatePeerDisplay(p.deviceId, {
+                                      label: sanitizePeerLabel(p.label),
+                                      color,
+                                    }).then((list) => setPeers(list));
+                                  }}
+                                />
+                              ))}
+                            </div>
                             <p className="muted small">
                               {connected
                                 ? "Connected"
@@ -3764,7 +3895,7 @@ export default function App() {
                 <div className="card-header">
                   <h2>Quick send</h2>
                   <span className="target-badge">
-                    {peer ? `→ ${peer.name}` : "No active peer"}
+                    {peer ? `→ ${peerDisplayName(peer)}` : "No active peer"}
                   </span>
                 </div>
                 {!live && !relayEnabled ? (
@@ -3780,7 +3911,7 @@ export default function App() {
                   }}
                   placeholder={
                     peer
-                      ? `https://… or paste a link to open on ${peer.name}`
+                      ? `https://… or paste a link to open on ${peerDisplayName(peer)}`
                       : "https://… or paste a link to send"
                   }
                   aria-label="URL to send"
@@ -5167,6 +5298,174 @@ export default function App() {
                     <option value={50}>50 entries</option>
                   </select>
                 </div>
+                <p className="muted small">
+                  Auto-sync rules stay on this PC. They can skip or route a
+                  clip; they never open a URL from the clipboard.
+                </p>
+                <ul className="rule-list">
+                  {clipboardRules.map((rule) => (
+                    <li key={rule.id}>
+                      <label className="row">
+                        <input
+                          type="checkbox"
+                          checked={rule.enabled}
+                          onChange={(e) => {
+                            const next = saveClipboardRules(
+                              clipboardRules.map((row) =>
+                                row.id === rule.id
+                                  ? { ...row, enabled: e.target.checked }
+                                  : row,
+                              ),
+                            );
+                            setClipboardRules(next);
+                          }}
+                        />
+                        Enabled
+                      </label>
+                      <select
+                        aria-label="Rule kind"
+                        value={rule.kind}
+                        onChange={(e) => {
+                          const kind =
+                            e.target.value === "image" ? "image" : "text";
+                          const next = saveClipboardRules(
+                            clipboardRules.map((row) =>
+                              row.id === rule.id
+                                ? {
+                                    ...row,
+                                    kind,
+                                    maxImageBytes:
+                                      kind === "image"
+                                        ? (row.maxImageBytes ?? 2_000_000)
+                                        : undefined,
+                                  }
+                                : row,
+                            ),
+                          );
+                          setClipboardRules(next);
+                        }}
+                      >
+                        <option value="text">Text</option>
+                        <option value="image">Image</option>
+                      </select>
+                      {rule.kind === "text" ? (
+                        <input
+                          value={rule.pattern}
+                          placeholder="Regex, e.g. ^otp:"
+                          aria-label="Rule pattern"
+                          onChange={(e) => {
+                            const next = saveClipboardRules(
+                              clipboardRules.map((row) =>
+                                row.id === rule.id
+                                  ? { ...row, pattern: e.target.value }
+                                  : row,
+                              ),
+                            );
+                            setClipboardRules(next);
+                          }}
+                        />
+                      ) : (
+                        <input
+                          type="number"
+                          min={1}
+                          value={rule.maxImageBytes ?? ""}
+                          placeholder="Skip above raw bytes"
+                          aria-label="Max image bytes"
+                          onChange={(e) => {
+                            const n = Number(e.target.value);
+                            const next = saveClipboardRules(
+                              clipboardRules.map((row) =>
+                                row.id === rule.id
+                                  ? {
+                                      ...row,
+                                      maxImageBytes:
+                                        Number.isFinite(n) && n > 0
+                                          ? n
+                                          : undefined,
+                                    }
+                                  : row,
+                              ),
+                            );
+                            setClipboardRules(next);
+                          }}
+                        />
+                      )}
+                      <select
+                        aria-label="Rule action"
+                        value={rule.action}
+                        onChange={(e) => {
+                          const action =
+                            e.target.value === "route"
+                              ? "route"
+                              : e.target.value === "allow"
+                                ? "allow"
+                                : "skip";
+                          const next = saveClipboardRules(
+                            clipboardRules.map((row) =>
+                              row.id === rule.id ? { ...row, action } : row,
+                            ),
+                          );
+                          setClipboardRules(next);
+                        }}
+                      >
+                        <option value="skip">Skip</option>
+                        <option value="route">Route to peer</option>
+                        <option value="allow">Allow</option>
+                      </select>
+                      {rule.action === "route" ? (
+                        <select
+                          aria-label="Route target"
+                          value={rule.targetPeerId ?? ""}
+                          onChange={(e) => {
+                            const next = saveClipboardRules(
+                              clipboardRules.map((row) =>
+                                row.id === rule.id
+                                  ? {
+                                      ...row,
+                                      targetPeerId: e.target.value || undefined,
+                                    }
+                                  : row,
+                              ),
+                            );
+                            setClipboardRules(next);
+                          }}
+                        >
+                          <option value="">Choose peer</option>
+                          {peers.map((p) => (
+                            <option key={p.deviceId} value={p.deviceId}>
+                              {peerDisplayName(p)}
+                            </option>
+                          ))}
+                        </select>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="ghost"
+                        onClick={() => {
+                          const next = saveClipboardRules(
+                            clipboardRules.filter((row) => row.id !== rule.id),
+                          );
+                          setClipboardRules(next);
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    const next = saveClipboardRules([
+                      ...clipboardRules,
+                      createClipboardRule({ action: "skip", kind: "text" }),
+                    ]);
+                    setClipboardRules(next);
+                  }}
+                >
+                  Add rule
+                </button>
               </article>
 
               <article className="card">

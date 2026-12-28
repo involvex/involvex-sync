@@ -1097,6 +1097,17 @@ export class SyncSession {
 
   async sendClipboard(text: string, opts?: { force?: boolean }): Promise<void> {
     if (!this.peer) throw new Error("no peer paired");
+    await this.sendClipboardTo(this.peer.deviceId, text, opts);
+  }
+
+  /** Seal a clipboard update for one paired device (rule routing). */
+  async sendClipboardTo(
+    peerId: string,
+    text: string,
+    opts?: { force?: boolean },
+  ): Promise<void> {
+    const peer = this.peerMap.get(peerId);
+    if (!peer) throw new Error(`host ${peerId} not paired`);
     // Auto-sync uses the loop guard; explicit Send/resend passes force so a
     // bounced clip is not silently dropped within the 5s echo window.
     if (
@@ -1106,9 +1117,13 @@ export class SyncSession {
       this.handlers.onLog("skip clipboard echo");
       return;
     }
-    await this.sendBody(
-      clipboardUpdateBody(this.local.deviceId, text, this.peer.deviceId),
-    );
+    const body = clipboardUpdateBody(this.local.deviceId, text, peerId);
+    // Keep the active-peer fallback (`ws_send` when only one device is paired).
+    if (this.peer?.deviceId === peerId) {
+      await this.sendBody(body);
+      return;
+    }
+    await this.sendEncryptedTo(peerId, peer, body);
   }
 
   async sendClipboardImage(
@@ -1117,9 +1132,10 @@ export class SyncSession {
       mimeType: string;
       data: Uint8Array;
     },
-    opts?: { force?: boolean },
+    opts?: { force?: boolean; toPeerId?: string },
   ): Promise<void> {
-    if (!this.peer) throw new Error("no peer paired");
+    const targetId = opts?.toPeerId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
     assertClipboardImageSize(file.data.byteLength);
     const hash = hashBytes(file.data);
     if (
@@ -1133,6 +1149,7 @@ export class SyncSession {
       ...file,
       purpose: "clipboard",
       hash,
+      toPeerId: targetId,
     });
   }
 
@@ -1143,8 +1160,16 @@ export class SyncSession {
     purpose?: "file" | "clipboard";
     hash?: string;
     relativePath?: string;
+    /** When set, deliver to this paired device instead of the active peer. */
+    toPeerId?: string;
   }): Promise<void> {
-    if (!this.peer) throw new Error("no peer paired");
+    const targetId = file.toPeerId ?? this.peer?.deviceId;
+    const target = targetId ? this.peerMap.get(targetId) : undefined;
+    if (!targetId || !target) throw new Error("no peer paired");
+    const sendToTarget = (body: MessageBody) =>
+      this.peer?.deviceId === targetId
+        ? this.sendBody(body)
+        : this.sendEncryptedTo(targetId, target, body);
     const purpose = file.purpose === "clipboard" ? "clipboard" : "file";
     if (purpose === "clipboard") {
       assertClipboardImageSize(file.data.byteLength);
@@ -1156,7 +1181,7 @@ export class SyncSession {
     const relativePath =
       purpose === "clipboard" ? undefined : file.relativePath;
     if (file.data.byteLength <= FILE_CHUNK_BYTES) {
-      await this.sendBody(
+      await sendToTarget(
         fileTransferBody(
           this.local.deviceId,
           {
@@ -1168,7 +1193,7 @@ export class SyncSession {
             hash,
             relativePath,
           },
-          this.peer.deviceId,
+          targetId,
         ),
       );
       this.handlers.onLog(
@@ -1181,7 +1206,7 @@ export class SyncSession {
     this.outboundAbort.delete(transferId);
     this.outboundNames.set(transferId, file.name);
     try {
-      await this.sendBody(
+      await sendToTarget(
         fileOfferBody(
           this.local.deviceId,
           {
@@ -1194,7 +1219,7 @@ export class SyncSession {
             hash,
             relativePath,
           },
-          this.peer.deviceId,
+          targetId,
         ),
       );
       const iter = iterateFileChunks(file.data);
@@ -1203,11 +1228,11 @@ export class SyncSession {
       while (!step.done) {
         if (this.outboundAbort.has(transferId)) {
           this.outboundAbort.delete(transferId);
-          await this.sendBody(
+          await sendToTarget(
             fileAbortBody(
               this.local.deviceId,
               { transferId, reason: "cancelled" },
-              this.peer.deviceId,
+              targetId,
             ),
           );
           this.handlers.onTransferFailed?.({
@@ -1218,7 +1243,7 @@ export class SyncSession {
           });
           throw new Error("transfer cancelled");
         }
-        await this.sendBody(
+        await sendToTarget(
           fileChunkBody(
             this.local.deviceId,
             {
@@ -1226,7 +1251,7 @@ export class SyncSession {
               index: step.value.index,
               dataBase64: step.value.dataBase64,
             },
-            this.peer.deviceId,
+            targetId,
           ),
         );
         sent += 1;
@@ -1246,11 +1271,11 @@ export class SyncSession {
         }
         step = iter.next();
       }
-      await this.sendBody(
+      await sendToTarget(
         fileDoneBody(
           this.local.deviceId,
           { transferId, sha256: step.value },
-          this.peer.deviceId,
+          targetId,
         ),
       );
       this.handlers.onLog(
