@@ -188,7 +188,7 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - Peer `label` / `color` are local display fields; routing still uses `deviceId`. Clipboard auto-sync rules (`invx.clipboard.rules`) may skip or route, never auto-open URLs.
 - Chunked file resume: re-offer the same `transferId`; receivers keep partial assemblers and reply `file_ack` (`offset` + bitmap). **LAN only for files** and the over-relay byte/sec cap are local settings; clipboard images may still use the relay.
 - Photo list/fetch are metadata + existing `file_*` purposes (`photo_thumb` / `photo` / `photo_backup`). Phone **Share photos with PC** and desktop **Show phone photos** are separate opt-ins. Backup never deletes. `invx-photos` needs a native rebuild.
-- Messages inbox (`message_thread` / `message_incoming` / `message_send`) is SMS/MMS via `invx-sms` (`READ_SMS` / `SEND_SMS`). Phone **Share messages with PC** and desktop **Show phone messages** are separate opt-ins. Chat apps use notification reply only — never read WhatsApp/Telegram/Signal databases. Denied SMS permission degrades to the notification inbox. Native rebuild required.
+- Messages inbox (`message_thread` / `message_incoming` / `message_send`) is SMS/MMS via `invx-sms` (`READ_SMS` / `SEND_SMS`). MMS attachment bytes ride existing `file_*` frames with purpose `mms`. Phone **Share messages with PC** and desktop **Show phone messages** are separate opt-ins. Chat apps use notification reply only — never read WhatsApp/Telegram/Signal databases. Denied SMS permission degrades to the notification inbox. Native rebuild required.
 
 ### Sources used
 

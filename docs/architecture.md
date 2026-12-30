@@ -146,8 +146,9 @@ InVx Termux package: `com.involvex.termux_app`.
 - Denied SMS permission degrades to a notification-only inbox: replyable
   mirrored alerts still use the existing `notification_reply` path.
 - Thread and message lists are paginated text payloads (relay-queue safe).
-  Desktop shows MMS attachment counts; attachment bytes stay on the phone
-  until a later `file_*` fetch. Native rebuild required.
+  Desktop can fetch MMS attachments on existing `file_*` frames
+  (`purpose: "mms"`, path `mms/<messageId>/<name>`). Large attachments
+  prefer LAN. Native rebuild required.
 
 ## Photos browser and backup
 
