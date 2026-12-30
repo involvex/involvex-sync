@@ -34,7 +34,11 @@ import {
   PROTOCOL_VERSION,
   clampBatteryPercent,
   isMediaControlAction,
+  isPhoneControlAction,
+  parseControlPercent,
+  phoneControlNeedsPercent,
   sanitizeMediaState,
+  sanitizePhoneQuickState,
 } from "./types";
 import { normalizeRelativePath } from "./relativePath";
 import {
@@ -712,4 +716,42 @@ export function mediaControlBody(
 ): MessageBody | null {
   if (!isMediaControlAction(action)) return null;
   return createMessageBody(from, { type: "media_control", action }, to);
+}
+
+export function phoneControlBody(
+  from: string,
+  action: unknown,
+  percent?: unknown,
+  to?: string,
+): MessageBody | null {
+  if (!isPhoneControlAction(action)) return null;
+  if (phoneControlNeedsPercent(action)) {
+    const clean = parseControlPercent(percent);
+    if (clean == null) return null;
+    return createMessageBody(
+      from,
+      { type: "phone_control", action, percent: clean },
+      to,
+    );
+  }
+  return createMessageBody(from, { type: "phone_control", action }, to);
+}
+
+export function phoneQuickStateBody(
+  from: string,
+  state: {
+    torch?: unknown;
+    dnd?: unknown;
+    ringerMode?: unknown;
+    volumePercent?: unknown;
+    brightnessPercent?: unknown;
+    dndAvailable?: unknown;
+    brightnessAvailable?: unknown;
+    ts: number;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizePhoneQuickState(state);
+  if (!clean) return null;
+  return createMessageBody(from, { type: "phone_quick_state", ...clean }, to);
 }

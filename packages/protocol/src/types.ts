@@ -50,7 +50,9 @@ export type MessageType =
   | "clipboard_history_delete"
   | "device_status"
   | "media_state"
-  | "media_control";
+  | "media_control"
+  | "phone_control"
+  | "phone_quick_state";
 
 /** Max decoded file size for legacy single-shot base64 transfer (2 MiB). */
 export const MAX_FILE_TRANSFER_BYTES = 2 * 1024 * 1024;
@@ -512,6 +514,144 @@ export type MediaControlPayload = {
   action: MediaControlAction;
 };
 
+/** PC → phone quick-control actions (torch / DND / ringer / volume / brightness). */
+export const PHONE_CONTROL_ACTIONS = [
+  "torch_on",
+  "torch_off",
+  "torch_toggle",
+  "dnd_on",
+  "dnd_off",
+  "ringer_silent",
+  "ringer_vibrate",
+  "ringer_normal",
+  "volume_up",
+  "volume_down",
+  "volume_set",
+  "brightness_set",
+] as const;
+
+export type PhoneControlAction = (typeof PHONE_CONTROL_ACTIONS)[number];
+
+export const PHONE_RINGER_MODES = ["silent", "vibrate", "normal"] as const;
+
+export type PhoneRingerMode = (typeof PHONE_RINGER_MODES)[number];
+
+/** Drop queued/stale `phone_quick_state` older than this on receive. */
+export const PHONE_QUICK_STATE_MAX_AGE_MS = 120_000;
+
+/**
+ * PC → phone: apply one quick control. `percent` (0–100) is required for
+ * `volume_set` and `brightness_set` and ignored for discrete actions.
+ */
+export type PhoneControlPayload = {
+  type: "phone_control";
+  action: PhoneControlAction;
+  percent?: number;
+};
+
+/**
+ * Phone → desktop snapshot of torch / DND / ringer / volume / brightness.
+ * Optional readings are omitted when the phone cannot obtain them — never guessed.
+ */
+export type PhoneQuickStatePayload = {
+  type: "phone_quick_state";
+  torch: boolean;
+  dnd: boolean;
+  ringerMode: PhoneRingerMode;
+  volumePercent?: number;
+  brightnessPercent?: number;
+  dndAvailable?: boolean;
+  brightnessAvailable?: boolean;
+  ts: number;
+};
+
+export function isPhoneControlAction(
+  value: unknown,
+): value is PhoneControlAction {
+  return (
+    typeof value === "string" &&
+    (PHONE_CONTROL_ACTIONS as readonly string[]).includes(value)
+  );
+}
+
+export function isPhoneRingerMode(value: unknown): value is PhoneRingerMode {
+  return (
+    typeof value === "string" &&
+    (PHONE_RINGER_MODES as readonly string[]).includes(value)
+  );
+}
+
+export function phoneControlNeedsPercent(action: PhoneControlAction): boolean {
+  return action === "volume_set" || action === "brightness_set";
+}
+
+/**
+ * Clamp a 0–100 percent. Returns null when missing, non-finite, or outside 0–100.
+ */
+export function parseControlPercent(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const rounded = Math.round(value);
+  if (rounded < 0 || rounded > 100) return null;
+  return rounded;
+}
+
+/** True when `ts` is finite and within {@link PHONE_QUICK_STATE_MAX_AGE_MS} of `now`. */
+export function isFreshPhoneQuickState(
+  ts: number,
+  now: number = Date.now(),
+): boolean {
+  if (!Number.isFinite(ts)) return false;
+  const age = now - ts;
+  return age <= PHONE_QUICK_STATE_MAX_AGE_MS && age >= -60_000;
+}
+
+export type PhoneQuickStateFields = {
+  torch: boolean;
+  dnd: boolean;
+  ringerMode: PhoneRingerMode;
+  volumePercent?: number;
+  brightnessPercent?: number;
+  dndAvailable?: boolean;
+  brightnessAvailable?: boolean;
+  ts: number;
+};
+
+/**
+ * Normalize inbound/outbound phone quick-control snapshot.
+ * Returns null when `ts` is unusable or torch/dnd/ringerMode are missing.
+ */
+export function sanitizePhoneQuickState(input: {
+  torch?: unknown;
+  dnd?: unknown;
+  ringerMode?: unknown;
+  volumePercent?: unknown;
+  brightnessPercent?: unknown;
+  dndAvailable?: unknown;
+  brightnessAvailable?: unknown;
+  ts?: unknown;
+}): PhoneQuickStateFields | null {
+  if (typeof input.ts !== "number" || !Number.isFinite(input.ts)) return null;
+  if (typeof input.torch !== "boolean") return null;
+  if (typeof input.dnd !== "boolean") return null;
+  if (!isPhoneRingerMode(input.ringerMode)) return null;
+  const volumePercent = clampVolumePercent(input.volumePercent);
+  const brightnessPercent = clampVolumePercent(input.brightnessPercent);
+  return {
+    torch: input.torch,
+    dnd: input.dnd,
+    ringerMode: input.ringerMode,
+    ts: input.ts,
+    ...(volumePercent != null ? { volumePercent } : {}),
+    ...(brightnessPercent != null ? { brightnessPercent } : {}),
+    ...(typeof input.dndAvailable === "boolean"
+      ? { dndAvailable: input.dndAvailable }
+      : {}),
+    ...(typeof input.brightnessAvailable === "boolean"
+      ? { brightnessAvailable: input.brightnessAvailable }
+      : {}),
+  };
+}
+
 export function isMediaPlaybackState(
   value: unknown,
 ): value is MediaPlaybackState {
@@ -627,7 +767,9 @@ export type MessagePayload =
   | ClipboardHistoryDeletePayload
   | DeviceStatusPayload
   | MediaStatePayload
-  | MediaControlPayload;
+  | MediaControlPayload
+  | PhoneControlPayload
+  | PhoneQuickStatePayload;
 
 /** Cleartext body sealed inside the encrypted frame. */
 export type MessageBody = {

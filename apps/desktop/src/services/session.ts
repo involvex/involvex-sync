@@ -13,6 +13,8 @@ import {
   type PeerPublicKeys,
   type MediaControlAction,
   type MediaStateFields,
+  type PhoneControlAction,
+  type PhoneQuickStateFields,
   type RemoteShell,
   type SecretDeletePayload,
   type SecretUpsertPayload,
@@ -36,9 +38,13 @@ import {
   clipboardUpdateBody,
   clampBatteryPercent,
   isFreshMediaState,
+  isFreshPhoneQuickState,
   isMediaControlAction,
+  isPhoneControlAction,
   mediaControlBody,
+  phoneControlBody,
   sanitizeMediaState,
+  sanitizePhoneQuickState,
   createMessageBody,
   decryptFrame,
   encryptFrame,
@@ -247,6 +253,8 @@ export type SessionHandlers = {
   ) => void;
   /** Latest phone now-playing metadata for one peer. */
   onMediaState?: (deviceId: string, state: MediaStateFields) => void;
+  /** Latest phone torch / DND / ringer / volume / brightness snapshot. */
+  onPhoneQuickState?: (deviceId: string, state: PhoneQuickStateFields) => void;
   onLog: (line: string) => void;
 };
 
@@ -279,6 +287,8 @@ export class SyncSession {
   private deviceStatusByDevice = new Map<string, DeviceStatusReading>();
   /** Last phone now-playing reading per peer. */
   private mediaStateByDevice = new Map<string, MediaStateFields>();
+  /** Last phone quick-control snapshot per peer. */
+  private phoneQuickStateByDevice = new Map<string, PhoneQuickStateFields>();
   /**
    * Pair requests waiting for a decision, each tagged with the socket it
    * arrived on: the accept/reject must go back the same way.
@@ -440,6 +450,7 @@ export class SyncSession {
         this.rttByDevice.delete(deviceId);
         this.deviceStatusByDevice.delete(deviceId);
         this.mediaStateByDevice.delete(deviceId);
+        this.phoneQuickStateByDevice.delete(deviceId);
       }
     }
   }
@@ -487,6 +498,23 @@ export class SyncSession {
   activeMediaState(): MediaStateFields | undefined {
     if (!this.activePeerId) return undefined;
     return this.mediaStateFor(this.activePeerId);
+  }
+
+  /** Last known phone quick-control snapshot for one peer, if fresh. */
+  phoneQuickStateFor(deviceId: string): PhoneQuickStateFields | undefined {
+    const reading = this.phoneQuickStateByDevice.get(deviceId);
+    if (!reading) return undefined;
+    if (!isFreshPhoneQuickState(reading.ts)) {
+      this.phoneQuickStateByDevice.delete(deviceId);
+      return undefined;
+    }
+    return reading;
+  }
+
+  /** Last known phone quick-control snapshot for the active peer. */
+  activePhoneQuickState(): PhoneQuickStateFields | undefined {
+    if (!this.activePeerId) return undefined;
+    return this.phoneQuickStateFor(this.activePeerId);
   }
 
   /**
@@ -1149,6 +1177,19 @@ export class SyncSession {
       case "media_control":
         this.handlers.onLog("drop: media_control is phone-only");
         break;
+      case "phone_quick_state": {
+        const clean = sanitizePhoneQuickState(payload);
+        if (!clean || !isFreshPhoneQuickState(clean.ts)) {
+          this.handlers.onLog("drop: stale or invalid phone_quick_state");
+          break;
+        }
+        this.phoneQuickStateByDevice.set(body.from, clean);
+        this.handlers.onPhoneQuickState?.(body.from, clean);
+        break;
+      }
+      case "phone_control":
+        this.handlers.onLog("drop: phone_control is phone-only");
+        break;
       default:
         this.handlers.onLog("drop: unknown payload");
     }
@@ -1547,6 +1588,21 @@ export class SyncSession {
       this.peer?.deviceId,
     );
     if (!body) throw new Error("bad media action");
+    await this.sendBody(body);
+  }
+
+  async sendPhoneControl(
+    action: PhoneControlAction,
+    percent?: number,
+  ): Promise<void> {
+    if (!isPhoneControlAction(action)) throw new Error("bad phone action");
+    const body = phoneControlBody(
+      this.local.deviceId,
+      action,
+      percent,
+      this.peer?.deviceId,
+    );
+    if (!body) throw new Error("bad phone action");
     await this.sendBody(body);
   }
 

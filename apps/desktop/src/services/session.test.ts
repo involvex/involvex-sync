@@ -133,6 +133,15 @@ function harness(
         ts: number;
       },
     ) => void;
+    onPhoneQuickState: (
+      deviceId: string,
+      state: {
+        torch: boolean;
+        dnd: boolean;
+        ringerMode: string;
+        ts: number;
+      },
+    ) => void;
     onNotificationMirror: (
       note: {
         title: string;
@@ -159,6 +168,9 @@ function harness(
       ? { onDeviceStatus: extras.onDeviceStatus }
       : {}),
     ...(extras?.onMediaState ? { onMediaState: extras.onMediaState } : {}),
+    ...(extras?.onPhoneQuickState
+      ? { onPhoneQuickState: extras.onPhoneQuickState }
+      : {}),
     ...(extras?.onNotificationMirror
       ? { onNotificationMirror: extras.onNotificationMirror }
       : {}),
@@ -360,6 +372,67 @@ describe("SyncSession peer routing", () => {
       4,
     );
     expect(session.mediaStateFor(a.deviceId)?.title).toBe("Track");
+    expect(readings).toHaveLength(1);
+  });
+
+  test("stores fresh phone_quick_state and drops stale", async () => {
+    const readings: Array<{ deviceId: string; torch: boolean }> = [];
+    const { session, desk } = harness({
+      onPhoneQuickState: (deviceId, state) => {
+        readings.push({ deviceId, torch: state.torch });
+      },
+    });
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone")]);
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "quick-1",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "phone_quick_state" as const,
+              torch: true,
+              dnd: false,
+              ringerMode: "normal" as const,
+              volumePercent: 40,
+              ts: Date.now(),
+            },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(session.phoneQuickStateFor(a.deviceId)?.torch).toBe(true);
+    expect(readings).toEqual([{ deviceId: a.deviceId, torch: true }]);
+
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "quick-stale",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "phone_quick_state" as const,
+              torch: false,
+              dnd: true,
+              ringerMode: "silent" as const,
+              ts: Date.now() - 180_000,
+            },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(session.phoneQuickStateFor(a.deviceId)?.torch).toBe(true);
     expect(readings).toHaveLength(1);
   });
 

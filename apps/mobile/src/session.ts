@@ -38,10 +38,15 @@ import {
   DEVICE_STATUS_MIN_INTERVAL_MS,
   deviceStatusBody,
   isMediaControlAction,
+  isPhoneControlAction,
   mediaStateBody,
+  phoneQuickStateBody,
   sanitizeMediaState,
+  sanitizePhoneQuickState,
   type MediaControlAction,
   type MediaStateFields,
+  type PhoneControlAction,
+  type PhoneQuickStateFields,
   encryptFrame,
   fileAbortBody,
   fileAckBody,
@@ -180,6 +185,10 @@ export type SessionHandlers = {
   onFindPhone?: (durationMs: number) => void | Promise<void>;
   onSpeakText?: (text: string) => void | Promise<void>;
   onMediaControl?: (action: MediaControlAction) => void | Promise<void>;
+  onPhoneControl?: (
+    action: PhoneControlAction,
+    percent?: number,
+  ) => void | Promise<void>;
   onNotificationReply?: (
     reply: {
       notificationKey: string;
@@ -282,6 +291,7 @@ export class MobileSession {
     ts: number;
   } | null = null;
   private pendingMediaState: MediaStateFields | null = null;
+  private pendingPhoneQuickState: PhoneQuickStateFields | null = null;
 
   constructor(stored: StoredDeviceKeys, handlers: SessionHandlers) {
     this.local = toDeviceKeys(stored);
@@ -956,6 +966,7 @@ export class MobileSession {
           if (first) {
             this.flushDeviceStatus();
             this.flushMediaState();
+            this.flushPhoneQuickState();
           }
         }
         break;
@@ -1212,6 +1223,17 @@ export class MobileSession {
         // Phone is the publisher; inbound now-playing from another phone is ignored.
         this.handlers.onLog("recv media_state");
         break;
+      case "phone_control": {
+        if (!isPhoneControlAction(payload.action)) {
+          this.handlers.onLog("drop: invalid phone_control");
+          break;
+        }
+        await this.handlers.onPhoneControl?.(payload.action, payload.percent);
+        break;
+      }
+      case "phone_quick_state":
+        this.handlers.onLog("recv phone_quick_state");
+        break;
       case "notification_reply": {
         const notificationKey =
           typeof payload.notificationKey === "string"
@@ -1362,6 +1384,43 @@ export class MobileSession {
     if (!clean) return 0;
     this.pendingMediaState = clean;
     return this.flushMediaState();
+  }
+
+  /**
+   * Cache a phone quick-control snapshot and push it to every peer that
+   * recently answered a ping. Send after a successful control so desktop
+   * toggles stay truthful.
+   */
+  setPhoneQuickState(state: {
+    torch?: unknown;
+    dnd?: unknown;
+    ringerMode?: unknown;
+    volumePercent?: unknown;
+    brightnessPercent?: unknown;
+    dndAvailable?: unknown;
+    brightnessAvailable?: unknown;
+    ts: number;
+  }): number {
+    const clean = sanitizePhoneQuickState(state);
+    if (!clean) return 0;
+    this.pendingPhoneQuickState = clean;
+    return this.flushPhoneQuickState();
+  }
+
+  flushPhoneQuickState(): number {
+    const reading = this.pendingPhoneQuickState;
+    if (!reading) return 0;
+    let sent = 0;
+    for (const [deviceId, conn] of this.conns) {
+      if (!conn.sawPong) continue;
+      if (!conn.ready || !conn.ws || conn.ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      const body = phoneQuickStateBody(this.local.deviceId, reading, deviceId);
+      if (!body) continue;
+      if (this.sendFrameTo(deviceId, body)) sent += 1;
+    }
+    return sent;
   }
 
   flushMediaState(): number {

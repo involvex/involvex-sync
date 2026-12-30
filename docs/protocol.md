@@ -24,7 +24,8 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `adb_screencap_request`,
 `screen_stream`, `note_upsert`, `note_delete`, `secret_upsert`,
 `secret_delete`, `vault_key_share`, `clipboard_history_upsert`,
-`clipboard_history_delete`, `device_status`, `media_state`, `media_control`.
+`clipboard_history_delete`, `device_status`, `media_state`, `media_control`,
+`phone_control`, `phone_quick_state`.
 
 Chunked files: soft cap 100 MiB, ~64 KiB decoded chunks, `sha256` on
 `file_done`. Legacy `file_transfer` remains for ≤2 MiB.
@@ -143,6 +144,27 @@ control** is on (needs Notification access).
 the frame only when **Media session control** is on and a Notification
 Listener is connected. Desktop Send / Settings **Show phone media** and
 `isync media` use this payload.
+
+`phone_control` (PC → phone): `{ action, percent? }`. `action` is
+`torch_on` | `torch_off` | `torch_toggle` | `dnd_on` | `dnd_off` |
+`ringer_silent` | `ringer_vibrate` | `ringer_normal` | `volume_up` |
+`volume_down` | `volume_set` | `brightness_set`. `percent` is an integer
+0–100 and is required for `volume_set` / `brightness_set`. Unknown actions
+or missing/out-of-range percent are dropped. The phone honours the frame
+only when **Phone quick controls** is on (a dedicated opt-in, default off).
+DND and ringer also need Android notification-policy access; brightness
+needs Modify system settings. Denied grants fail closed with an actionable
+error — they are not silent no-ops. These controls do not require
+Notification Listener access. Text-sized and relay-safe. Desktop Connection
+tab, tray torch/DND, and `isync phone` use this payload.
+
+`phone_quick_state` (phone → desktop): `{ torch, dnd, ringerMode, volumePercent?, brightnessPercent?, dndAvailable?, brightnessAvailable?, ts }`.
+`ringerMode` is `silent` | `vibrate` | `normal`. Optional readings are
+omitted when the phone cannot obtain them. Text-only and relay-queue
+friendly. Send after a successful `phone_control` (and once when the phone
+toggle is enabled while connected). Receivers drop samples older than ~2
+minutes (`PHONE_QUICK_STATE_MAX_AGE_MS`). Availability flags let the
+desktop show grant hints instead of guessing success.
 
 ## Signed envelope
 

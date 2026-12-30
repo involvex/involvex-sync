@@ -30,6 +30,24 @@ export type MediaControlResult = {
   error?: string;
 };
 
+export type PhoneRingerMode = "silent" | "vibrate" | "normal";
+
+export type PhoneQuickState = {
+  torch: boolean;
+  dnd: boolean;
+  ringerMode: PhoneRingerMode;
+  volumePercent?: number | null;
+  brightnessPercent?: number | null;
+  dndAvailable?: boolean;
+  brightnessAvailable?: boolean;
+  ts: number;
+};
+
+export type PhoneControlResult = {
+  ok: boolean;
+  error?: string;
+};
+
 type Subscription = { remove: () => void };
 
 type InvxNotifyNative = {
@@ -45,6 +63,17 @@ type InvxNotifyNative = {
   setMediaEnabled(enabled: boolean): Promise<boolean>;
   getMediaState(): Promise<PhoneMediaState>;
   controlMedia(action: string): Promise<MediaControlResult>;
+  isPhoneControlEnabled(): Promise<boolean>;
+  setPhoneControlEnabled(enabled: boolean): Promise<boolean>;
+  getPhoneQuickState(): Promise<PhoneQuickState>;
+  applyPhoneControl(
+    action: string,
+    percent?: number,
+  ): Promise<PhoneControlResult>;
+  isNotificationPolicyGranted(): Promise<boolean>;
+  openNotificationPolicySettings(): Promise<boolean>;
+  canWriteSettings(): Promise<boolean>;
+  openWriteSettings(): Promise<boolean>;
   addListener(
     event: "onNotification",
     listener: (event: MirroredNotification) => void,
@@ -133,4 +162,53 @@ export function addMediaStateListener(
 ): Subscription {
   if (!native?.addListener) return { remove: () => undefined };
   return native.addListener("onMediaState", listener);
+}
+
+export async function isPhoneControlEnabled(): Promise<boolean> {
+  if (Platform.OS !== "android" || !native?.isPhoneControlEnabled) return false;
+  return native.isPhoneControlEnabled();
+}
+
+export async function setPhoneControlEnabled(
+  enabled: boolean,
+): Promise<boolean> {
+  if (!native?.setPhoneControlEnabled) return false;
+  return native.setPhoneControlEnabled(enabled);
+}
+
+export async function getPhoneQuickState(): Promise<PhoneQuickState | null> {
+  if (Platform.OS !== "android" || !native?.getPhoneQuickState) return null;
+  return native.getPhoneQuickState();
+}
+
+export async function applyPhoneControl(
+  action: string,
+  percent?: number,
+): Promise<PhoneControlResult> {
+  if (Platform.OS !== "android" || !native?.applyPhoneControl) {
+    return { ok: false, error: "notify module unavailable" };
+  }
+  return native.applyPhoneControl(action, percent);
+}
+
+export async function isNotificationPolicyGranted(): Promise<boolean> {
+  if (Platform.OS !== "android" || !native?.isNotificationPolicyGranted) {
+    return false;
+  }
+  return native.isNotificationPolicyGranted();
+}
+
+export async function openNotificationPolicySettings(): Promise<void> {
+  if (!native?.openNotificationPolicySettings) return;
+  await native.openNotificationPolicySettings();
+}
+
+export async function canWriteSettings(): Promise<boolean> {
+  if (Platform.OS !== "android" || !native?.canWriteSettings) return false;
+  return native.canWriteSettings();
+}
+
+export async function openWriteSettings(): Promise<void> {
+  if (!native?.openWriteSettings) return;
+  await native.openWriteSettings();
 }

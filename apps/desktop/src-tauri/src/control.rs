@@ -26,6 +26,8 @@ pub struct ControlSnapshot {
     pub clipboard_history: Vec<ControlClipboardHistory>,
     #[serde(default)]
     pub media: Option<ControlMedia>,
+    #[serde(default)]
+    pub phone_quick_state: Option<ControlPhoneQuickState>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -38,6 +40,30 @@ pub struct ControlMedia {
     #[serde(default)]
     pub volume_percent: Option<u8>,
     pub ts: i64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlPhoneQuickState {
+    pub torch: bool,
+    pub dnd: bool,
+    pub ringer_mode: String,
+    #[serde(default)]
+    pub volume_percent: Option<u8>,
+    #[serde(default)]
+    pub brightness_percent: Option<u8>,
+    #[serde(default)]
+    pub dnd_available: Option<bool>,
+    #[serde(default)]
+    pub brightness_available: Option<bool>,
+    pub ts: i64,
+}
+
+#[derive(Deserialize)]
+struct PhoneControlBody {
+    action: String,
+    #[serde(default)]
+    percent: Option<f64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -364,6 +390,68 @@ async fn handle(
         ("POST", "/v1/find") | ("POST", "/find") => {
             let _ = app.emit("isync-find", true);
             (202, "application/json", r#"{"ok":true}"#.into())
+        }
+        ("GET", "/v1/phone") => {
+            let state = snap.lock().phone_quick_state.clone();
+            (
+                200,
+                "application/json",
+                serde_json::to_string(&state).unwrap_or_else(|_| "null".into()),
+            )
+        }
+        ("POST", "/v1/phone") => {
+            match serde_json::from_str::<PhoneControlBody>(body.trim()) {
+                Ok(parsed) => {
+                    let action = parsed.action.trim().to_ascii_lowercase();
+                    let allowed = [
+                        "torch_on",
+                        "torch_off",
+                        "torch_toggle",
+                        "dnd_on",
+                        "dnd_off",
+                        "ringer_silent",
+                        "ringer_vibrate",
+                        "ringer_normal",
+                        "volume_up",
+                        "volume_down",
+                        "volume_set",
+                        "brightness_set",
+                    ];
+                    if !allowed.contains(&action.as_str()) {
+                        (
+                            400,
+                            "application/json",
+                            r#"{"ok":false,"error":"unknown phone action"}"#.into(),
+                        )
+                    } else if action == "volume_set" || action == "brightness_set" {
+                        match parsed.percent {
+                            Some(p) if p.is_finite() && (0.0..=100.0).contains(&p) => {
+                                let payload = serde_json::json!({
+                                    "action": action,
+                                    "percent": p.round() as i64,
+                                })
+                                .to_string();
+                                let _ = app.emit("isync-phone", payload);
+                                (202, "application/json", r#"{"ok":true}"#.into())
+                            }
+                            _ => (
+                                400,
+                                "application/json",
+                                r#"{"ok":false,"error":"percent must be 0-100"}"#.into(),
+                            ),
+                        }
+                    } else {
+                        let payload = serde_json::json!({ "action": action }).to_string();
+                        let _ = app.emit("isync-phone", payload);
+                        (202, "application/json", r#"{"ok":true}"#.into())
+                    }
+                }
+                Err(_) => (
+                    400,
+                    "application/json",
+                    r#"{"ok":false,"error":"body must be JSON {action, percent?}"}"#.into(),
+                ),
+            }
         }
         ("GET", "/v1/media") => {
             let media = snap.lock().media.clone();

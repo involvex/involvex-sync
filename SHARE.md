@@ -6,7 +6,7 @@ People who sync clipboard between Android and Windows (involvex Sync users / sel
 
 ## Announcement
 
-Clipboard history on involvex Sync now supports search, local pin/favourites, and a retention setting (10 / 25 / 50). Pins stay on the device — they never go on the mesh wire. Filter from the desktop History tab, the phone Home screen, or `isync clipboard history --query …`. Details: see the PR / repo `ROADMAP.md` Done item A1.
+Phone quick controls on involvex Sync: from the Windows Connection tab, tray, or `isync phone`, toggle the paired Android phone's torch, Do Not Disturb, ringer, media volume, and brightness. The phone must enable **Phone quick controls** (default off). DND and ringer need notification-policy access; brightness needs Modify system settings. Missing grants fail closed with a clear status. Needs a native rebuild of the Android app. Details: see the PR / repo `ROADMAP.md` Done item N2.
 
 ## Free channels (pick one)
 

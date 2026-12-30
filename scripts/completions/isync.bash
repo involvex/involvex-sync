@@ -19,13 +19,17 @@ _isync() {
   done
 
   if [[ -z "$cmd" ]]; then
-    COMPREPLY=( $(compgen -W "status show find speak media share peers peer notes file remote clipboard keyboard screenshot mirror escrcpy completions --json --help -h" -- "$cur") )
+    COMPREPLY=( $(compgen -W "status show find speak media phone share peers peer notes file remote clipboard keyboard screenshot mirror escrcpy completions --json --help -h" -- "$cur") )
     return
   fi
 
   case "$cmd" in
     media)
       COMPREPLY=( $(compgen -W "play pause play_pause next prev volume_up volume_down" -- "$cur") )
+      return
+      ;;
+    phone)
+      COMPREPLY=( $(compgen -W "torch dnd ringer volume brightness" -- "$cur") )
       return
       ;;
     peer)

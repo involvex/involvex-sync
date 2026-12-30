@@ -8,6 +8,8 @@ import {
   encryptFrame,
   mediaControlBody,
   mediaStateBody,
+  phoneControlBody,
+  phoneQuickStateBody,
   speakTextBody,
   notificationMirrorBody,
   notificationReplyBody,
@@ -26,8 +28,12 @@ import {
   clampBatteryPercent,
   isFreshDeviceStatus,
   isFreshMediaState,
+  isFreshPhoneQuickState,
   isMediaControlAction,
+  isPhoneControlAction,
+  parseControlPercent,
   sanitizeMediaState,
+  sanitizePhoneQuickState,
   MAX_MEDIA_FIELD_CHARS,
 } from "./types";
 import { ChunkAssembler } from "./transfer";
@@ -524,5 +530,71 @@ describe("media payloads", () => {
     expect(mediaControlBody("desktop", "seek")).toBeNull();
     expect(isMediaControlAction("next")).toBe(true);
     expect(isFreshMediaState(1_000, 1_000)).toBe(true);
+  });
+
+  test("phoneControlBody and phoneQuickStateBody roundtrip", () => {
+    const phone = generateDeviceKeys();
+    const desktop = generateDeviceKeys();
+    const body = phoneQuickStateBody(phone.deviceId, {
+      torch: true,
+      dnd: false,
+      ringerMode: "vibrate",
+      volumePercent: 40,
+      brightnessPercent: 70,
+      dndAvailable: true,
+      brightnessAvailable: false,
+      ts: 9,
+    });
+    expect(body?.payload).toEqual({
+      type: "phone_quick_state",
+      torch: true,
+      dnd: false,
+      ringerMode: "vibrate",
+      volumePercent: 40,
+      brightnessPercent: 70,
+      dndAvailable: true,
+      brightnessAvailable: false,
+      ts: 9,
+    });
+    if (!body) return;
+    const frame = encryptFrame(body, phone, {
+      deviceId: desktop.deviceId,
+      ed25519PublicKey: desktop.ed25519.publicKey,
+      x25519PublicKey: desktop.x25519.publicKey,
+    });
+    const opened = decryptFrame(frame, desktop, {
+      deviceId: phone.deviceId,
+      ed25519PublicKey: phone.ed25519.publicKey,
+      x25519PublicKey: phone.x25519.publicKey,
+    });
+    expect(opened.ok).toBe(true);
+    if (opened.ok) expect(opened.body.payload).toEqual(body.payload);
+
+    expect(phoneControlBody("desktop", "torch_toggle")?.payload).toEqual({
+      type: "phone_control",
+      action: "torch_toggle",
+    });
+    expect(phoneControlBody("desktop", "volume_set", 33)?.payload).toEqual({
+      type: "phone_control",
+      action: "volume_set",
+      percent: 33,
+    });
+    expect(phoneControlBody("desktop", "seek")).toBeNull();
+    expect(phoneControlBody("desktop", "volume_set")).toBeNull();
+    expect(phoneControlBody("desktop", "brightness_set", 101)).toBeNull();
+    expect(phoneControlBody("desktop", "brightness_set", -1)).toBeNull();
+    expect(isPhoneControlAction("dnd_on")).toBe(true);
+    expect(parseControlPercent(50.4)).toBe(50);
+    expect(sanitizePhoneQuickState({ torch: true, ts: 1 })).toBeNull();
+    expect(
+      sanitizePhoneQuickState({
+        torch: false,
+        dnd: true,
+        ringerMode: "silent",
+        ts: 1,
+        volumePercent: -4,
+      })?.volumePercent,
+    ).toBeUndefined();
+    expect(isFreshPhoneQuickState(1_000, 1_000)).toBe(true);
   });
 });

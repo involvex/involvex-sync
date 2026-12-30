@@ -2,6 +2,7 @@ package app.involvex.sync.notify
 
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import expo.modules.kotlin.exception.Exceptions
@@ -98,6 +99,59 @@ class InvxNotifyModule : Module() {
       } else {
         mapOf("ok" to false, "error" to error)
       }
+    }
+
+    AsyncFunction("isPhoneControlEnabled") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      InvxNotifyBridge.isPhoneControlEnabled(context)
+    }
+
+    AsyncFunction("setPhoneControlEnabled") { enabled: Boolean ->
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      InvxNotifyBridge.setPhoneControlEnabled(context, enabled)
+      true
+    }
+
+    AsyncFunction("getPhoneQuickState") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      InvxNotifyBridge.phoneQuickState(context)
+    }
+
+    AsyncFunction("applyPhoneControl") { action: String, percent: Double? ->
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      val (ok, error) = InvxNotifyBridge.applyPhoneControl(context, action, percent)
+      if (ok) {
+        mapOf("ok" to true)
+      } else {
+        mapOf("ok" to false, "error" to error)
+      }
+    }
+
+    AsyncFunction("isNotificationPolicyGranted") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      InvxNotifyBridge.isNotificationPolicyGranted(context)
+    }
+
+    AsyncFunction("openNotificationPolicySettings") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(intent)
+      true
+    }
+
+    AsyncFunction("canWriteSettings") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      InvxNotifyBridge.canWriteSettings(context)
+    }
+
+    AsyncFunction("openWriteSettings") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
+      intent.data = Uri.parse("package:${context.packageName}")
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(intent)
+      true
     }
 
     AsyncFunction("replyToNotification") { notificationKey: String, text: String ->

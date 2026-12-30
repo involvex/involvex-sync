@@ -16,10 +16,15 @@ import {
   setImeReceiveEnabled,
 } from "../../modules/invx-ime/src";
 import {
+  canWriteSettings,
+  isNotificationPolicyGranted,
   isNotifyListenerGranted,
+  openNotificationPolicySettings,
   openNotifyListenerSettings,
+  openWriteSettings,
   setMediaControlEnabled,
   setNotifyMirrorEnabled,
+  setPhoneControlEnabled,
 } from "../../modules/invx-notify/src";
 import {
   parseClipboardHistoryMax,
@@ -104,6 +109,8 @@ export function SettingsScreen({ onBack }: Props) {
     authorized: false,
     listening: false,
   });
+  const [policyGranted, setPolicyGranted] = useState(false);
+  const [writeSettingsGranted, setWriteSettingsGranted] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -119,6 +126,26 @@ export function SettingsScreen({ onBack }: Props) {
       clearInterval(id);
     };
   }, [appSettings.shizukuClipboardEnabled, appSettings.autoClipboardSync]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      void Promise.all([
+        isNotificationPolicyGranted(),
+        canWriteSettings(),
+      ]).then(([policy, write]) => {
+        if (cancelled) return;
+        setPolicyGranted(policy);
+        setWriteSettingsGranted(write);
+      });
+    };
+    refresh();
+    const id = setInterval(refresh, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [appSettings.phoneQuickControlsEnabled]);
 
   const versionLabel = Constants.expoConfig?.version
     ? `v${Constants.expoConfig.version}`
@@ -375,6 +402,61 @@ export function SettingsScreen({ onBack }: Props) {
               }}
             />
           </View>
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Phone quick controls</Text>
+              <Text style={styles.mono}>
+                Let the PC toggle torch, DND, ringer, volume, and brightness
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.phoneQuickControlsEnabled}
+              accessibilityLabel="Phone quick controls"
+              onValueChange={(next) => {
+                void (async () => {
+                  await setPhoneControlEnabled(next);
+                  const saved = await saveAppSettings({
+                    phoneQuickControlsEnabled: next,
+                  });
+                  setAppSettings(saved);
+                  log(
+                    next
+                      ? "phone quick controls on"
+                      : "phone quick controls off",
+                  );
+                })();
+              }}
+            />
+          </View>
+          {appSettings.phoneQuickControlsEnabled && !policyGranted ? (
+            <Pressable
+              style={styles.linkBtn}
+              onPress={() => {
+                void openNotificationPolicySettings().then(async () => {
+                  setPolicyGranted(await isNotificationPolicyGranted());
+                });
+              }}
+            >
+              <Text style={styles.linkText}>
+                Notification access for DND/ringer
+              </Text>
+            </Pressable>
+          ) : null}
+          {appSettings.phoneQuickControlsEnabled && !writeSettingsGranted ? (
+            <Pressable
+              style={styles.linkBtn}
+              onPress={() => {
+                void openWriteSettings().then(async () => {
+                  setWriteSettingsGranted(await canWriteSettings());
+                });
+              }}
+            >
+              <Text style={styles.linkText}>
+                Modify system settings (brightness)
+              </Text>
+            </Pressable>
+          ) : null}
 
           <View style={styles.divider} />
 

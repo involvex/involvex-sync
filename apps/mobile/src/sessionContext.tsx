@@ -77,12 +77,15 @@ import {
 import {
   addMediaStateListener,
   addNotificationMirrorListener,
+  applyPhoneControl,
   controlPhoneMedia,
   getPhoneMediaState,
+  getPhoneQuickState,
   isNotifyListenerGranted,
   isNotifyMirrorEnabled,
   replyToMirroredNotification,
   setMediaControlEnabled,
+  setPhoneControlEnabled,
 } from "../modules/invx-notify/src";
 import {
   addShareFilesListener,
@@ -580,6 +583,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (settings.mediaControlEnabled) {
         await setMediaControlEnabled(true);
       }
+      if (settings.phoneQuickControlsEnabled) {
+        await setPhoneControlEnabled(true);
+      }
       setImeReceive(await isImeReceiveEnabled());
       setImeActive(await isImeActive());
       setA11yReceive(await isA11yReceiveEnabled());
@@ -995,6 +1001,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             : `media ${action} failed: ${result.error ?? "unknown"}`,
         );
       },
+      onPhoneControl: async (action, percent) => {
+        if (!appSettingsRef.current.phoneQuickControlsEnabled) {
+          log("phone control denied");
+          return;
+        }
+        const result = await applyPhoneControl(action, percent);
+        log(
+          result.ok
+            ? `phone ${action}`
+            : `phone ${action} failed: ${result.error ?? "unknown"}`,
+        );
+        if (!result.ok) return;
+        const snapshot = await getPhoneQuickState();
+        const s = sessionRef.current;
+        if (!snapshot || !s?.isOpen) return;
+        s.setPhoneQuickState({
+          torch: snapshot.torch,
+          dnd: snapshot.dnd,
+          ringerMode: snapshot.ringerMode,
+          volumePercent: snapshot.volumePercent ?? undefined,
+          brightnessPercent: snapshot.brightnessPercent ?? undefined,
+          dndAvailable: snapshot.dndAvailable,
+          brightnessAvailable: snapshot.brightnessAvailable,
+          ts: snapshot.ts || Date.now(),
+        });
+      },
       onNotificationReply: async (reply) => {
         if (!(await isNotifyMirrorEnabled())) {
           log("notif reply denied");
@@ -1198,6 +1230,31 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       clearInterval(id);
     };
   }, [session, appSettings.mediaControlEnabled]);
+
+  useEffect(() => {
+    if (!session || !appSettings.phoneQuickControlsEnabled) return;
+    let cancelled = false;
+    const push = async () => {
+      const state = await getPhoneQuickState();
+      if (cancelled || !state) return;
+      if (!session.isOpen) return;
+      if (!appSettingsRef.current.phoneQuickControlsEnabled) return;
+      session.setPhoneQuickState({
+        torch: state.torch,
+        dnd: state.dnd,
+        ringerMode: state.ringerMode,
+        volumePercent: state.volumePercent ?? undefined,
+        brightnessPercent: state.brightnessPercent ?? undefined,
+        dndAvailable: state.dndAvailable,
+        brightnessAvailable: state.brightnessAvailable,
+        ts: state.ts || Date.now(),
+      });
+    };
+    void push();
+    return () => {
+      cancelled = true;
+    };
+  }, [session, appSettings.phoneQuickControlsEnabled]);
 
   /**
    * Replay the full notes/secrets/vault snapshot to one host that just

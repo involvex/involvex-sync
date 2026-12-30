@@ -6,12 +6,16 @@ import {
   deviceFingerprint,
   fromBase64,
   isMediaControlAction,
+  isPhoneControlAction,
   pairingQrText,
   pairingSas,
   parseAllowedUrl,
   parsePairingQr,
+  phoneControlNeedsPercent,
   type MediaControlAction,
   type PairRequestPayload,
+  type PhoneControlAction,
+  type PhoneQuickStateFields,
   type SecretKind,
 } from "@involvex/protocol";
 import { getVersion } from "@tauri-apps/api/app";
@@ -385,6 +389,14 @@ export default function App() {
     volumePercent?: number;
   } | null>(null);
   const [mediaEpoch, setMediaEpoch] = useState(0);
+  const [activePhoneQuick, setActivePhoneQuick] =
+    useState<PhoneQuickStateFields | null>(null);
+  const [phoneQuickEpoch, setPhoneQuickEpoch] = useState(0);
+  const [volumeDraft, setVolumeDraft] = useState(50);
+  const [brightnessDraft, setBrightnessDraft] = useState(50);
+  const phoneQuickRef = useRef<PhoneQuickStateFields | null>(null);
+  const volumeTimerRef = useRef<number | null>(null);
+  const brightnessTimerRef = useRef<number | null>(null);
   const [relayEnabled, setRelayEnabled] = useState(
     () => loadSettings().relayEnabled,
   );
@@ -923,6 +935,17 @@ export default function App() {
           });
         }
       },
+      onPhoneQuickState: (deviceId, state) => {
+        setPhoneQuickEpoch((n) => n + 1);
+        if (sessionRef.current?.activeDeviceId === deviceId) {
+          phoneQuickRef.current = state;
+          setActivePhoneQuick(state);
+          if (state.volumePercent != null) setVolumeDraft(state.volumePercent);
+          if (state.brightnessPercent != null) {
+            setBrightnessDraft(state.brightnessPercent);
+          }
+        }
+      },
       onNotificationMirror: async (note, from) => {
         if (!settingsRef.current.showPhoneNotifications) {
           log(`notif (ignored): ${note.title}`);
@@ -1174,12 +1197,28 @@ export default function App() {
             }
           : null,
       );
+      const quick = session.phoneQuickStateFor(activePeerId);
+      phoneQuickRef.current = quick ?? null;
+      setActivePhoneQuick(quick ?? null);
+      if (quick?.volumePercent != null) setVolumeDraft(quick.volumePercent);
+      if (quick?.brightnessPercent != null) {
+        setBrightnessDraft(quick.brightnessPercent);
+      }
     } else {
       setActiveRttMs(null);
       setActiveBattery(null);
       setActiveMedia(null);
+      phoneQuickRef.current = null;
+      setActivePhoneQuick(null);
     }
-  }, [session, peers, activePeerId, deviceStatusEpoch, mediaEpoch]);
+  }, [
+    session,
+    peers,
+    activePeerId,
+    deviceStatusEpoch,
+    mediaEpoch,
+    phoneQuickEpoch,
+  ]);
 
   useEffect(() => {
     if (!session) return;
@@ -1339,6 +1378,8 @@ export default function App() {
     if (!peerReachable) {
       setActiveBattery(null);
       setActiveMedia(null);
+      phoneQuickRef.current = null;
+      setActivePhoneQuick(null);
     }
   }, [peerReachable]);
 
@@ -1474,6 +1515,38 @@ export default function App() {
             ?.sendFindPhone()
             .then(() => log("isync find phone"))
             .catch((err) => log(`isync find failed: ${String(err)}`));
+        }),
+      );
+      unsubs.push(
+        await listen<string>("isync-phone", (e) => {
+          const raw = (e.payload || "").trim();
+          let action = "";
+          let percent: number | undefined;
+          try {
+            const parsed = JSON.parse(raw) as {
+              action?: string;
+              percent?: number;
+            };
+            action = (parsed.action || "").trim();
+            percent = parsed.percent;
+          } catch {
+            action = raw;
+          }
+          if (action === "dnd_toggle") {
+            action = phoneQuickRef.current?.dnd ? "dnd_off" : "dnd_on";
+          }
+          if (!isPhoneControlAction(action)) {
+            log(`isync phone ignored: bad action ${action}`);
+            return;
+          }
+          if (phoneControlNeedsPercent(action) && percent == null) {
+            log(`isync phone ignored: ${action} needs percent`);
+            return;
+          }
+          void sessionRef.current
+            ?.sendPhoneControl(action, percent)
+            .then(() => log(`isync phone ${action}`))
+            .catch((err) => log(`isync phone failed: ${String(err)}`));
         }),
       );
       unsubs.push(
@@ -1765,6 +1838,21 @@ export default function App() {
           ts: reading.ts,
         };
       })(),
+      phoneQuickState: (() => {
+        if (!activePeerId) return null;
+        const reading = s?.phoneQuickStateFor(activePeerId);
+        if (!reading) return null;
+        return {
+          torch: reading.torch,
+          dnd: reading.dnd,
+          ringerMode: reading.ringerMode,
+          volumePercent: reading.volumePercent ?? null,
+          brightnessPercent: reading.brightnessPercent ?? null,
+          dndAvailable: reading.dndAvailable ?? null,
+          brightnessAvailable: reading.brightnessAvailable ?? null,
+          ts: reading.ts,
+        };
+      })(),
     };
     // Prefer the live active RTT so isync status does not lag the badge.
     if (activePeerId && activeRttMs != null) {
@@ -1801,6 +1889,7 @@ export default function App() {
     activeBattery,
     deviceStatusEpoch,
     mediaEpoch,
+    phoneQuickEpoch,
     settings.showPhoneMedia,
     notes,
     history,
@@ -2931,6 +3020,39 @@ export default function App() {
     }
   }
 
+  async function onPhoneControl(
+    action: PhoneControlAction,
+    percent?: number,
+  ): Promise<void> {
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    try {
+      await session.sendPhoneControl(action, percent);
+      log(
+        percent != null
+          ? `phone ${action} ${percent}% → phone`
+          : `phone ${action} → phone`,
+      );
+    } catch (e) {
+      log(`phone control: ${String(e)}`);
+      toast("Phone control failed", "err");
+    }
+  }
+
+  function schedulePhonePercent(
+    action: "volume_set" | "brightness_set",
+    percent: number,
+    timerRef: { current: number | null },
+  ): void {
+    if (timerRef.current != null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      void onPhoneControl(action, percent);
+    }, 180);
+  }
+
   async function onMediaControl(action: MediaControlAction): Promise<void> {
     if (!settings.showPhoneMedia) {
       toast("Turn on Show phone media in Settings", "err");
@@ -3996,6 +4118,121 @@ export default function App() {
                   Pair
                 </button>
               </details>
+            </article>
+
+            <article className="card">
+              <div className="card-header">
+                <h2>Phone quick controls</h2>
+              </div>
+              <p className="hint">
+                Enable Phone quick controls on the phone. DND and ringer need
+                notification-policy access; brightness needs Modify system
+                settings.
+              </p>
+              {!activePhoneQuick ? (
+                <p className="hint">No phone quick-control state yet.</p>
+              ) : null}
+              <div className="row">
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={!live && !relayEnabled}
+                  onClick={() => void onPhoneControl("torch_toggle")}
+                >
+                  {activePhoneQuick?.torch ? "Torch on" : "Torch"}
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={!live && !relayEnabled}
+                  onClick={() =>
+                    void onPhoneControl(
+                      activePhoneQuick?.dnd ? "dnd_off" : "dnd_on",
+                    )
+                  }
+                >
+                  {activePhoneQuick?.dnd ? "DND on" : "DND"}
+                </button>
+              </div>
+              {activePhoneQuick?.dndAvailable === false ? (
+                <p className="hint">
+                  Grant notification-policy access on the phone for DND and
+                  ringer.
+                </p>
+              ) : null}
+              <div className="row" role="group" aria-label="Ringer mode">
+                {(
+                  [
+                    ["ringer_silent", "Silent"],
+                    ["ringer_vibrate", "Vibrate"],
+                    ["ringer_normal", "Normal"],
+                  ] as const
+                ).map(([action, label]) => (
+                  <button
+                    key={action}
+                    type="button"
+                    className="ghost"
+                    disabled={!live && !relayEnabled}
+                    aria-pressed={
+                      activePhoneQuick?.ringerMode ===
+                      action.replace("ringer_", "")
+                    }
+                    onClick={() => void onPhoneControl(action)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <label className="stack">
+                Volume
+                {activePhoneQuick?.volumePercent != null
+                  ? ` · ${activePhoneQuick.volumePercent}%`
+                  : ""}
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={volumeDraft}
+                  disabled={!live && !relayEnabled}
+                  aria-label="Phone volume"
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setVolumeDraft(next);
+                    schedulePhonePercent("volume_set", next, volumeTimerRef);
+                  }}
+                />
+              </label>
+              {activePhoneQuick?.brightnessAvailable === false ? (
+                <p className="hint">
+                  Grant Modify system settings on the phone for brightness.
+                </p>
+              ) : null}
+              <label className="stack">
+                Brightness
+                {activePhoneQuick?.brightnessPercent != null
+                  ? ` · ${activePhoneQuick.brightnessPercent}%`
+                  : ""}
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={brightnessDraft}
+                  disabled={
+                    (!live && !relayEnabled) ||
+                    activePhoneQuick?.brightnessAvailable === false
+                  }
+                  aria-label="Phone brightness"
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setBrightnessDraft(next);
+                    schedulePhonePercent(
+                      "brightness_set",
+                      next,
+                      brightnessTimerRef,
+                    );
+                  }}
+                />
+              </label>
             </article>
           </div>
         ) : null}
