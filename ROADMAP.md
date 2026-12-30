@@ -2,21 +2,36 @@
 
 Shippable work queue. Detailed feature notes live in [`suggestions.md`](suggestions.md).
 
+Target: Phone Link daily-driver parity first (messages, calls, photos, media,
+phone controls), KDE Connect power-user features second.
+
 ## Now
 
-_(empty — pick the next item from Later or suggestions.md)_
+- [ ] N1. Media session control (promoted B4)
+- [ ] N2. Phone quick controls: torch, DND, ringer, volume, brightness
+- [ ] N3. Notification actions, dismiss sync, OTP copy
+- [ ] N4. Photos browser + photo backup
+- [ ] N5. Messages inbox v1 (SMS/MMS + chat notifications)
+- [ ] N6. Calls v1 + Telecom spike
+- [ ] N7. Resumable transfers, bandwidth caps and scheduling (promoted C4)
 
 ## Later
 
+- [ ] N2b. Camera photo / scan (B3 camera half)
+- [ ] Connection Doctor (read-only diagnostics + `isync doctor`)
+- [ ] Timeline v1 (unified activity from existing stores)
+- [ ] Handoff v2 (optional timestamp/position on `share_url`)
+- [ ] Two-way folder sync with conflict copies
+- [ ] B6. One-time location share
 - [ ] C1. Plugin / custom-command system
-- [ ] B4. Media session control
 - [ ] C2. Interactive remote terminal
-- [ ] C4. Resumable transfers, bandwidth caps and scheduling
 - [ ] D1. Shipping: Windows installer + signed Android release
 - [ ] D2. Localisation (English + German)
 - [ ] D3. Accessibility & keyboard navigation pass
 - [ ] D4. Automated E2E verification of the loopback API
 - [ ] D5. Relay observability
+- [ ] Research: per-app phone windows / mirror with input+audio (local scrcpy only)
+- [ ] Research: PC-from-phone lock/sleep + touchpad/presentation (LAN only)
 
 ## Done
 
