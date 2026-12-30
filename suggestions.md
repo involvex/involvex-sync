@@ -85,7 +85,7 @@ Sources:
 | Media session control                   | Missing                      | Have                            | Have                             | Have                         | N1                  |
 | Phone quick controls (torch/DND/volume) | Missing                      | Partial                         | Partial (DND/mute)               | Have                         | N2                  |
 | Camera photo / scan                     | Missing                      | Missing                         | Have (phone-as-camera)           | Have                         | N2b                 |
-| Photos browser + backup                 | Missing                      | Partial (file browse)           | Have                             | Have                         | N4                  |
+| Photos browser + backup                 | Have                         | Partial (file browse)           | Have                             | Have                         | —                   |
 | Messages inbox                          | Missing                      | Partial (SMS via notifications) | Have                             | Have                         | N5                  |
 | Calls                                   | Missing                      | Missing                         | Have                             | Have                         | N6                  |
 | Timeline / activity log                 | Missing                      | Missing                         | Partial                          | Have                         | Later Timeline v1   |
@@ -112,8 +112,8 @@ Sources:
   bidirectional dismiss-sync, and one-time-code Copy ship with the same
   Mirror-to-PC gates as reply. Progress/Live-Update rendering is still out of
   scope.
-- **Photos (→ N4):** only manual file/folder sync. No MediaStore camera-roll
-  browser, screenshots album, or dated photo-backup watcher.
+- **Photos (→ N4):** done. MediaStore browser, thumbnails, and year/month
+  backup. Denied access falls back to the existing file picker.
 - **Transfers (C4 → N7):** `file_chunk` carries `index` only. Dropped large
   transfers restart from zero; there is no bandwidth cap or scheduling.
 
@@ -367,7 +367,7 @@ notification body, never stored in clipboard history. Same Mirror-to-PC gates
 as reply. Text-sized, relay-safe. Native rebuild for `invx-notify`. Older
 phones omit the new fields and still toast as before.
 
-### N4. Photos browser + photo backup — **L**
+### N4. Photos browser + photo backup — **L** — done
 
 New `invx-photos` module reading MediaStore (images, date-taken, albums) with
 `READ_MEDIA_IMAGES` and Android 13+ partial photo access. Desktop Photos view
@@ -469,7 +469,7 @@ Completed A1–A6, B1, B2, B5, C3, and C5 are omitted here; they remain in Done.
 | 1     | N1 Media session control    | M/L    | invx-notify / session fan-out    | yes                   |
 | 2     | N2 Phone quick controls     | M      | speak_text opt-in, camera module | yes                   |
 | 3     | N3 Notification actions     | done   | notification_reply + invx-notify | yes                   |
-| 4     | N4 Photos browser + backup  | L      | file_* + folder-sync ledger      | list/status only      |
+| 4     | N4 Photos browser + backup  | done   | file_* + folder-sync ledger      | list/status only      |
 | 5     | N5 Messages inbox v1        | L      | notification reply path          | yes                   |
 | 6     | N6 Calls v1 + Telecom spike | L      | notifications + phone intents    | yes                   |
 | 7     | N7 Resumable transfers      | M/L    | file_offer / file_chunk          | yes (offset/ACK)      |

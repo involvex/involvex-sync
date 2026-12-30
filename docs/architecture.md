@@ -137,6 +137,19 @@ InVx Termux package: `com.involvex.termux_app`.
 - Desktop Connection tab, tray torch/DND, and `isync phone`. Native rebuild
   after pulling `invx-notify` changes.
 
+## Photos browser and backup
+
+- Opt-in on both sides (default off). Phone: **Share photos with PC** and
+  optional **Photo backup to PC**. Desktop: **Show phone photos**.
+- Native `invx-photos` reads MediaStore (`READ_MEDIA_IMAGES`, plus Android 14
+  partial access). Denied access returns `photo_list.denied` and the desktop
+  points at the existing Files / share-sheet path.
+- Desktop Photos tab lists albums and a page of thumbnails. Thumbnails and
+  full images travel on existing `file_*` frames (`photo_thumb` / `photo` /
+  `photo_backup`). No new image payload.
+- Backup copies new camera-roll items into a PC folder as `YYYY/MM/name` and
+  never deletes. Large photos prefer LAN. Native rebuild required.
+
 ## Media session control
 
 - Opt-in on both sides (default off).
