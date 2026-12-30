@@ -65,6 +65,8 @@ bun run isync -- find
 bun run isync -- speak "hello from PC"
 bun run isync -- media
 bun run isync -- media play_pause
+bun run isync -- phone
+bun run isync -- phone torch toggle
 bun run isync -- show
 bun run isync -- keyboard type "hello"
 bun run isync -- keyboard key enter
@@ -182,6 +184,7 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - `device_status` (phone battery) must send only after a recent pong and ≤1/min per peer so offline relay queues are not filled; receivers drop samples older than ~2 minutes.
 - Notification replies reuse the Mirror to PC / Show phone notifications gates; `invx-notify` reply delivery needs a native rebuild.
 - Media session control reuses the Notification Listener (`invx-notify`); phone **Media session control** and desktop **Show phone media** are separate opt-ins. Artwork stays off the wire. Native rebuild required.
+- Phone quick controls (`phone_control` / `phone_quick_state`) use a dedicated phone toggle (default off) and do not need Notification Listener access. DND/ringer need notification-policy access; brightness needs WRITE_SETTINGS. Native rebuild required.
 - Peer `label` / `color` are local display fields; routing still uses `deviceId`. Clipboard auto-sync rules (`invx.clipboard.rules`) may skip or route, never auto-open URLs.
 - Chunked file resume: re-offer the same `transferId`; receivers keep partial assemblers and reply `file_ack` (`offset` + bitmap). **LAN only for files** and the over-relay byte/sec cap are local settings; clipboard images may still use the relay.
 

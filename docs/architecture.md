@@ -116,6 +116,18 @@ InVx Termux package: `com.involvex.termux_app`.
   back to the originating phone. The phone delivers it via the notification
   listener; dismissed or non-replyable notifications fail closed.
 
+## Phone quick controls
+
+- Phone opt-in **Phone quick controls** (default off). Independent of media
+  and of Notification Listener access.
+- PC → phone `phone_control` (torch, DND, ringer, volume, brightness).
+  Phone → PC `phone_quick_state` after a successful change so desktop
+  toggles stay truthful.
+- DND / ringer need Android notification-policy access; brightness needs
+  Modify system settings. Missing grants fail closed.
+- Desktop Connection tab, tray torch/DND, and `isync phone`. Native rebuild
+  after pulling `invx-notify` changes.
+
 ## Media session control
 
 - Opt-in on both sides (default off).
@@ -129,12 +141,12 @@ InVx Termux package: `com.involvex.termux_app`.
 ## Desktop tray
 
 - Close / minimize hides the main window; process stays in the system tray.
-- Tray menu: Open / Quit. Left-click restores the window.
+- Tray menu: Open / Send clipboard / Toggle phone torch / Toggle phone DND / Quit. Left-click restores the window.
 - Tray tooltip shows the active peer nickname (or pairing name) and battery.
 - Startup shows the window and ignores minimize-to-tray for ~3s (avoids a
   Windows resize race that left release builds tray-only).
 - Loopback control API on `127.0.0.1:17392` for the `isync` CLI
-  (`share`, `clipboard`, `find`, `speak`, `show`, `status`).
+  (`share`, `clipboard`, `find`, `speak`, `media`, `phone`, `show`, `status`).
 
 ## Files + remote commands
 

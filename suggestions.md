@@ -344,7 +344,7 @@ relay; keep metadata small enough for the offline queue. Update
 `docs/protocol.md` in the same PR. Degraded mode: if the media session is
 unavailable, hide the HUD instead of guessing.
 
-### N2. Phone quick controls — **M** (split from B3)
+### N2. Phone quick controls — **M** (split from B3) — done
 
 `phone_control` payload (`torch`, `dnd`, `ringerMode`, `volume`, `brightness`)
 gated like `speak_text` (remote-command opt-in on the phone). Torch uses the
