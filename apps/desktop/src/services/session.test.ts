@@ -158,6 +158,10 @@ function harness(
       dismissed: { notificationKey: string; packageName?: string },
       from: string,
     ) => void;
+    onPhotoList: (
+      list: { requestId: string; total: number },
+      from: string,
+    ) => void;
   }>,
 ) {
   const logs: string[] = [];
@@ -182,6 +186,7 @@ function harness(
     ...(extras?.onNotificationDismissed
       ? { onNotificationDismissed: extras.onNotificationDismissed }
       : {}),
+    ...(extras?.onPhotoList ? { onPhotoList: extras.onPhotoList } : {}),
   });
   return { session, logs, clips, desk };
 }
@@ -1562,6 +1567,70 @@ describe("SyncSession peer routing", () => {
     );
     expect(files).toHaveLength(0);
     expect(logs.some((l) => l.includes("drop: file_transfer size"))).toBe(true);
+  });
+});
+
+describe("photo list payloads", () => {
+  test("sends photo_list_request and forwards a sanitized photo_list", async () => {
+    const lists: Array<{ requestId: string; total: number }> = [];
+    const { session, desk } = harness({
+      onPhotoList: (list) => {
+        lists.push({ requestId: list.requestId, total: list.total });
+      },
+    });
+    const phone = generateDeviceKeys();
+    session.setPeers([peer(phone, "Phone")]);
+    session.setActivePeer(phone.deviceId);
+    await identifyOn(session, phone, desk, 4);
+    await session.sendPhotoListRequest(
+      { requestId: "req-1", offset: 0, limit: 20 },
+      phone.deviceId,
+    );
+    expect(sent).toHaveLength(1);
+    const outbound = parseFrame(sent[0]?.message ?? "");
+    expect(outbound).not.toBeNull();
+    if (!outbound) return;
+    const openedOut = decryptFrame(outbound, phone, peerKeys(desk));
+    expect(openedOut.ok).toBe(true);
+    if (!openedOut.ok) return;
+    expect(openedOut.body.payload).toMatchObject({
+      type: "photo_list_request",
+      requestId: "req-1",
+      limit: 20,
+    });
+
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "list-1",
+            from: phone.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "photo_list",
+              requestId: "req-1",
+              albums: [{ id: "3", name: "Camera", count: 1 }],
+              photos: [
+                {
+                  id: "9",
+                  name: "IMG_9.jpg",
+                  mimeType: "image/jpeg",
+                  size: 12,
+                  takenAt: 50,
+                  albumId: "3",
+                },
+              ],
+              total: 1,
+            },
+          },
+          phone,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(lists).toEqual([{ requestId: "req-1", total: 1 }]);
   });
 });
 
