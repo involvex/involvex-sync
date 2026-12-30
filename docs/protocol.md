@@ -27,7 +27,9 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `secret_delete`, `vault_key_share`, `clipboard_history_upsert`,
 `clipboard_history_delete`, `device_status`, `media_state`, `media_control`,
 `phone_control`, `phone_quick_state`, `photo_list_request`, `photo_list`,
-`photo_fetch`, `photo_status`.
+`photo_fetch`, `photo_status`, `message_status`, `message_thread_request`,
+`message_thread`, `message_list_request`, `message_incoming`, `message_send`,
+`message_send_result`.
 
 Chunked files: soft cap 100 MiB, ~64 KiB decoded chunks, `sha256` on
 `file_done`. Legacy `file_transfer` remains for ≤2 MiB.
@@ -145,6 +147,35 @@ Text-sized and relay-safe.
 Photo bytes never get a new payload type. Thumbnails are capped at
 `MAX_PHOTO_THUMB_BYTES` (256 KiB). Full photos and backup copies follow the
 file LAN-only / relay rate policy. Large photos prefer LAN.
+
+`message_thread_request`: PC → phone. `{ requestId, offset?, limit? }`. Limit
+is capped at `MAX_MESSAGE_THREAD_PAGE` (8). The phone answers only when
+**Share messages with PC** is on.
+
+`message_thread`: phone → PC. One page of SMS/MMS threads (`id`, `address`,
+`snippet`, `date`, `unread`, `kind`). `denied: true` when `READ_SMS` is
+missing. No full bodies beyond the snippet (`MAX_MESSAGE_SNIPPET_CHARS` = 120).
+
+`message_list_request`: PC → phone. `{ requestId, threadId, offset?, limit? }`.
+Limit is capped at `MAX_MESSAGE_LIST_PAGE` (12).
+
+`message_incoming`: phone → PC. A live inbound SMS omits `requestId` and
+carries one item. A list reply includes `requestId`, `threadId`, `messages[]`,
+and `total`. Bodies are capped at `MAX_MESSAGE_BODY_CHARS` (500). MMS
+`attachmentCount` is metadata only. Attachment bytes are not fetched in v1.
+Chat apps (WhatsApp/Telegram/Signal) are **not** read from their
+databases — they surface as mirrored notifications and reply via
+`notification_reply`.
+
+`message_send`: PC → phone. `{ requestId, address, body, threadId? }`.
+`address` must be a phone number. Empty body is dropped. Honoured only when
+**Share messages with PC** is on and `SEND_SMS` is granted.
+
+`message_send_result`: phone → PC. `{ requestId, ok, error? }`.
+
+`message_status`: phone → PC. `{ enabled, denied, canSend, ts }`. Text-sized
+and relay-safe. When `denied` is true the desktop inbox falls back to
+replyable mirrored notifications only.
 
 `adb_screencap_request`: phone → PC asks for a local `adb screencap`. Desktop
 honours it only when Settings → “Allow phone to request ADB screenshot” is on

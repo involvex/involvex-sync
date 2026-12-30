@@ -59,7 +59,14 @@ export type MessageType =
   | "photo_list_request"
   | "photo_list"
   | "photo_fetch"
-  | "photo_status";
+  | "photo_status"
+  | "message_status"
+  | "message_thread_request"
+  | "message_thread"
+  | "message_list_request"
+  | "message_incoming"
+  | "message_send"
+  | "message_send_result";
 
 /** Max decoded file size for legacy single-shot base64 transfer (2 MiB). */
 export const MAX_FILE_TRANSFER_BYTES = 2 * 1024 * 1024;
@@ -1156,6 +1163,439 @@ export function photoBackupRelativePath(takenAt: number, name: string): string {
   return `${year}/${month}/${safe}`;
 }
 
+/** Threads per `message_thread` page. Keeps the frame under the relay queue cap. */
+export const MAX_MESSAGE_THREAD_PAGE = 8;
+
+/** Messages per `message_incoming` page. */
+export const MAX_MESSAGE_LIST_PAGE = 12;
+
+export const MAX_MESSAGE_ID_CHARS = 24;
+export const MAX_MESSAGE_THREAD_ID_CHARS = 24;
+export const MAX_MESSAGE_ADDRESS_CHARS = 32;
+export const MAX_MESSAGE_BODY_CHARS = 500;
+export const MAX_MESSAGE_SNIPPET_CHARS = 120;
+export const MAX_MESSAGE_REQUEST_ID_CHARS = 32;
+export const MAX_MESSAGE_ERROR_CHARS = 160;
+
+export const MESSAGE_KINDS = ["sms", "mms"] as const;
+export type MessageKind = (typeof MESSAGE_KINDS)[number];
+
+export const MESSAGE_DIRECTIONS = ["in", "out"] as const;
+export type MessageDirection = (typeof MESSAGE_DIRECTIONS)[number];
+
+export type MessageThreadRef = {
+  id: string;
+  address: string;
+  snippet: string;
+  date: number;
+  unread: number;
+  kind: MessageKind;
+};
+
+export type MessageItemRef = {
+  id: string;
+  threadId: string;
+  address: string;
+  body: string;
+  date: number;
+  direction: MessageDirection;
+  kind: MessageKind;
+  /** MMS part count. Bytes travel later on existing `file_*` frames. */
+  attachmentCount?: number;
+};
+
+/** Phone → PC opt-in snapshot. Text-sized, relay-safe. */
+export type MessageStatusPayload = {
+  type: "message_status";
+  enabled: boolean;
+  /** READ_SMS missing. Inbox then uses mirrored chat notifications only. */
+  denied: boolean;
+  canSend: boolean;
+  ts: number;
+};
+
+/** PC → phone. */
+export type MessageThreadRequestPayload = {
+  type: "message_thread_request";
+  requestId: string;
+  offset?: number;
+  limit?: number;
+};
+
+/** Phone → PC. One page of SMS/MMS threads. No message bodies beyond the snippet. */
+export type MessageThreadPayload = {
+  type: "message_thread";
+  requestId: string;
+  threads: MessageThreadRef[];
+  total: number;
+  denied?: boolean;
+  error?: string;
+};
+
+/** PC → phone. */
+export type MessageListRequestPayload = {
+  type: "message_list_request";
+  requestId: string;
+  threadId: string;
+  offset?: number;
+  limit?: number;
+};
+
+/**
+ * Phone → PC. Live inbound SMS (`requestId` omitted, one item) or one page
+ * answering `message_list_request`.
+ */
+export type MessageIncomingPayload = {
+  type: "message_incoming";
+  requestId?: string;
+  threadId?: string;
+  messages: MessageItemRef[];
+  total?: number;
+  denied?: boolean;
+  error?: string;
+};
+
+/** PC → phone. SMS send. Chat replies stay on `notification_reply`. */
+export type MessageSendPayload = {
+  type: "message_send";
+  requestId: string;
+  address: string;
+  body: string;
+  threadId?: string;
+};
+
+/** Phone → PC. */
+export type MessageSendResultPayload = {
+  type: "message_send_result";
+  requestId: string;
+  ok: boolean;
+  error?: string;
+};
+
+export function isMessageKind(value: unknown): value is MessageKind {
+  return (
+    typeof value === "string" &&
+    (MESSAGE_KINDS as readonly string[]).includes(value)
+  );
+}
+
+export function isMessageDirection(value: unknown): value is MessageDirection {
+  return (
+    typeof value === "string" &&
+    (MESSAGE_DIRECTIONS as readonly string[]).includes(value)
+  );
+}
+
+export function clipMessageField(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  return value.trim().slice(0, max);
+}
+
+/** SMS/MMS row ids and thread ids are decimal digits. */
+export function sanitizeMessageId(value: unknown): string {
+  const id = clipMessageField(value, MAX_MESSAGE_ID_CHARS);
+  return /^[0-9]+$/.test(id) ? id : "";
+}
+
+export function sanitizeMessageThreadId(value: unknown): string {
+  const id = clipMessageField(value, MAX_MESSAGE_THREAD_ID_CHARS);
+  return /^[0-9]+$/.test(id) ? id : "";
+}
+
+/**
+ * SMS addresses: phone numbers and alphanumeric sender ids.
+ * URLs and path-like strings are rejected.
+ */
+export function sanitizeMessageAddress(value: unknown): string {
+  const raw = clipMessageField(value, MAX_MESSAGE_ADDRESS_CHARS);
+  if (!raw) return "";
+  if (/[:/\\?#]/.test(raw)) return "";
+  if (!/^[+0-9A-Za-z][0-9A-Za-z +()._-]{0,31}$/.test(raw)) return "";
+  return raw;
+}
+
+/** `message_send` may only target a dialable number, never a sender id. */
+export function isDialableMessageAddress(value: unknown): boolean {
+  const address = sanitizeMessageAddress(value);
+  if (!address) return false;
+  const compact = address.replace(/[\s().-]/g, "");
+  return /^\+?[0-9]{3,20}$/.test(compact);
+}
+
+export function sanitizeMessageThreadRef(
+  input: unknown,
+): MessageThreadRef | null {
+  if (!input || typeof input !== "object") return null;
+  const raw = input as {
+    id?: unknown;
+    address?: unknown;
+    snippet?: unknown;
+    date?: unknown;
+    unread?: unknown;
+    kind?: unknown;
+  };
+  const id = sanitizeMessageThreadId(raw.id);
+  const address = sanitizeMessageAddress(raw.address);
+  if (!id || !address) return null;
+  const date =
+    typeof raw.date === "number" && Number.isFinite(raw.date)
+      ? Math.max(0, Math.floor(raw.date))
+      : 0;
+  const unread =
+    typeof raw.unread === "number" && Number.isFinite(raw.unread)
+      ? Math.max(0, Math.floor(raw.unread))
+      : 0;
+  return {
+    id,
+    address,
+    snippet: clipMessageField(raw.snippet, MAX_MESSAGE_SNIPPET_CHARS),
+    date,
+    unread,
+    kind: isMessageKind(raw.kind) ? raw.kind : "sms",
+  };
+}
+
+export function sanitizeMessageItem(input: unknown): MessageItemRef | null {
+  if (!input || typeof input !== "object") return null;
+  const raw = input as {
+    id?: unknown;
+    threadId?: unknown;
+    address?: unknown;
+    body?: unknown;
+    date?: unknown;
+    direction?: unknown;
+    kind?: unknown;
+    attachmentCount?: unknown;
+  };
+  const id = sanitizeMessageId(raw.id);
+  const threadId = sanitizeMessageThreadId(raw.threadId);
+  const address = sanitizeMessageAddress(raw.address);
+  if (!id || !threadId || !address) return null;
+  const date =
+    typeof raw.date === "number" && Number.isFinite(raw.date)
+      ? Math.max(0, Math.floor(raw.date))
+      : 0;
+  const attachmentCount =
+    typeof raw.attachmentCount === "number" &&
+    Number.isFinite(raw.attachmentCount) &&
+    raw.attachmentCount > 0
+      ? Math.min(16, Math.floor(raw.attachmentCount))
+      : undefined;
+  return {
+    id,
+    threadId,
+    address,
+    body: clipMessageField(raw.body, MAX_MESSAGE_BODY_CHARS),
+    date,
+    direction: isMessageDirection(raw.direction) ? raw.direction : "in",
+    kind: isMessageKind(raw.kind) ? raw.kind : "sms",
+    ...(attachmentCount != null ? { attachmentCount } : {}),
+  };
+}
+
+function sanitizeMessagePage(
+  offset: unknown,
+  limit: unknown,
+  max: number,
+): { offset: number; limit: number } {
+  const cleanOffset =
+    typeof offset === "number" && Number.isFinite(offset)
+      ? Math.max(0, Math.floor(offset))
+      : 0;
+  const limitRaw =
+    typeof limit === "number" && Number.isFinite(limit)
+      ? Math.floor(limit)
+      : max;
+  return {
+    offset: cleanOffset,
+    limit: Math.min(max, Math.max(1, limitRaw)),
+  };
+}
+
+export function sanitizeMessageStatus(input: {
+  enabled?: unknown;
+  denied?: unknown;
+  canSend?: unknown;
+  ts?: unknown;
+}): MessageStatusPayload | null {
+  if (typeof input.ts !== "number" || !Number.isFinite(input.ts)) return null;
+  if (typeof input.enabled !== "boolean") return null;
+  return {
+    type: "message_status",
+    enabled: input.enabled,
+    denied: input.denied === true,
+    canSend: input.canSend === true,
+    ts: input.ts,
+  };
+}
+
+export function sanitizeMessageThreadRequest(input: {
+  requestId?: unknown;
+  offset?: unknown;
+  limit?: unknown;
+}): MessageThreadRequestPayload | null {
+  const requestId = clipMessageField(
+    input.requestId,
+    MAX_MESSAGE_REQUEST_ID_CHARS,
+  );
+  if (!requestId) return null;
+  const page = sanitizeMessagePage(
+    input.offset,
+    input.limit,
+    MAX_MESSAGE_THREAD_PAGE,
+  );
+  return {
+    type: "message_thread_request",
+    requestId,
+    offset: page.offset,
+    limit: page.limit,
+  };
+}
+
+export function sanitizeMessageThread(input: {
+  requestId?: unknown;
+  threads?: unknown;
+  total?: unknown;
+  denied?: unknown;
+  error?: unknown;
+}): MessageThreadPayload | null {
+  const requestId = clipMessageField(
+    input.requestId,
+    MAX_MESSAGE_REQUEST_ID_CHARS,
+  );
+  if (!requestId) return null;
+  const threads: MessageThreadRef[] = [];
+  if (Array.isArray(input.threads)) {
+    for (const row of input.threads) {
+      const thread = sanitizeMessageThreadRef(row);
+      if (!thread) continue;
+      threads.push(thread);
+      if (threads.length >= MAX_MESSAGE_THREAD_PAGE) break;
+    }
+  }
+  const total =
+    typeof input.total === "number" && Number.isFinite(input.total)
+      ? Math.max(0, Math.floor(input.total))
+      : threads.length;
+  const error = clipMessageField(input.error, MAX_MESSAGE_ERROR_CHARS);
+  return {
+    type: "message_thread",
+    requestId,
+    threads,
+    total,
+    ...(input.denied === true ? { denied: true } : {}),
+    ...(error ? { error } : {}),
+  };
+}
+
+export function sanitizeMessageListRequest(input: {
+  requestId?: unknown;
+  threadId?: unknown;
+  offset?: unknown;
+  limit?: unknown;
+}): MessageListRequestPayload | null {
+  const requestId = clipMessageField(
+    input.requestId,
+    MAX_MESSAGE_REQUEST_ID_CHARS,
+  );
+  const threadId = sanitizeMessageThreadId(input.threadId);
+  if (!requestId || !threadId) return null;
+  const page = sanitizeMessagePage(
+    input.offset,
+    input.limit,
+    MAX_MESSAGE_LIST_PAGE,
+  );
+  return {
+    type: "message_list_request",
+    requestId,
+    threadId,
+    offset: page.offset,
+    limit: page.limit,
+  };
+}
+
+export function sanitizeMessageIncoming(input: {
+  requestId?: unknown;
+  threadId?: unknown;
+  messages?: unknown;
+  total?: unknown;
+  denied?: unknown;
+  error?: unknown;
+}): MessageIncomingPayload | null {
+  const requestId = clipMessageField(
+    input.requestId,
+    MAX_MESSAGE_REQUEST_ID_CHARS,
+  );
+  const threadId = sanitizeMessageThreadId(input.threadId);
+  const messages: MessageItemRef[] = [];
+  if (Array.isArray(input.messages)) {
+    for (const row of input.messages) {
+      const item = sanitizeMessageItem(row);
+      if (!item) continue;
+      messages.push(item);
+      if (messages.length >= MAX_MESSAGE_LIST_PAGE) break;
+    }
+  }
+  if (!requestId && messages.length === 0) return null;
+  const total =
+    typeof input.total === "number" && Number.isFinite(input.total)
+      ? Math.max(0, Math.floor(input.total))
+      : messages.length;
+  const error = clipMessageField(input.error, MAX_MESSAGE_ERROR_CHARS);
+  return {
+    type: "message_incoming",
+    messages,
+    ...(requestId ? { requestId, total } : {}),
+    ...(threadId ? { threadId } : {}),
+    ...(input.denied === true ? { denied: true } : {}),
+    ...(error ? { error } : {}),
+  };
+}
+
+export function sanitizeMessageSend(input: {
+  requestId?: unknown;
+  address?: unknown;
+  body?: unknown;
+  threadId?: unknown;
+}): MessageSendPayload | null {
+  const requestId = clipMessageField(
+    input.requestId,
+    MAX_MESSAGE_REQUEST_ID_CHARS,
+  );
+  const address = sanitizeMessageAddress(input.address);
+  const body = clipMessageField(input.body, MAX_MESSAGE_BODY_CHARS);
+  const threadId = sanitizeMessageThreadId(input.threadId);
+  if (!requestId || !address || !body || !isDialableMessageAddress(address)) {
+    return null;
+  }
+  return {
+    type: "message_send",
+    requestId,
+    address,
+    body,
+    ...(threadId ? { threadId } : {}),
+  };
+}
+
+export function sanitizeMessageSendResult(input: {
+  requestId?: unknown;
+  ok?: unknown;
+  error?: unknown;
+}): MessageSendResultPayload | null {
+  const requestId = clipMessageField(
+    input.requestId,
+    MAX_MESSAGE_REQUEST_ID_CHARS,
+  );
+  if (!requestId || typeof input.ok !== "boolean") return null;
+  const error = clipMessageField(input.error, MAX_MESSAGE_ERROR_CHARS);
+  return {
+    type: "message_send_result",
+    requestId,
+    ok: input.ok,
+    ...(error ? { error } : {}),
+  };
+}
+
 export type MessagePayload =
   | ShareUrlPayload
   | ClipboardUpdatePayload
@@ -1199,7 +1639,14 @@ export type MessagePayload =
   | PhotoListRequestPayload
   | PhotoListPayload
   | PhotoFetchPayload
-  | PhotoStatusPayload;
+  | PhotoStatusPayload
+  | MessageStatusPayload
+  | MessageThreadRequestPayload
+  | MessageThreadPayload
+  | MessageListRequestPayload
+  | MessageIncomingPayload
+  | MessageSendPayload
+  | MessageSendResultPayload;
 
 /** Cleartext body sealed inside the encrypted frame. */
 export type MessageBody = {

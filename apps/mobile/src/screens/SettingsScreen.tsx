@@ -30,6 +30,7 @@ import {
   getPhotoPermissionState,
   requestPhotoPermission,
 } from "../../modules/invx-photos/src";
+import { requestSmsPermission } from "../../modules/invx-sms/src";
 import {
   parseClipboardHistoryMax,
   parseRelayFileBytesPerSec,
@@ -509,6 +510,36 @@ export function SettingsScreen({ onBack }: Props) {
                   });
                   setAppSettings(saved);
                   log(next ? "photo backup on" : "photo backup off");
+                })();
+              }}
+            />
+          </View>
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Share messages with PC</Text>
+              <Text style={styles.mono}>
+                Let the PC read SMS/MMS threads and send SMS. Chat apps stay on
+                notification reply. Needs SMS access.
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.messagesEnabled}
+              accessibilityLabel="Share messages with PC"
+              onValueChange={(next) => {
+                void (async () => {
+                  if (next) {
+                    const perm = await requestSmsPermission();
+                    if (!perm.readGranted) {
+                      log(
+                        "SMS access denied — inbox will use notifications only",
+                      );
+                    }
+                  }
+                  const saved = await saveAppSettings({
+                    messagesEnabled: next,
+                  });
+                  setAppSettings(saved);
+                  log(next ? "messages on" : "messages off");
                 })();
               }}
             />

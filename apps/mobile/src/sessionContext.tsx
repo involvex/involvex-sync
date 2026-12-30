@@ -97,6 +97,13 @@ import {
   listPhonePhotos,
 } from "../modules/invx-photos/src";
 import {
+  getSmsPermissionState,
+  latestIncomingSms,
+  listSmsMessages,
+  listSmsThreads,
+  sendPhoneSms,
+} from "../modules/invx-sms/src";
+import {
   addShareFilesListener,
   addShareListener,
   clearSharedFiles,
@@ -1104,6 +1111,128 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           log(`photo list failed: ${String(e)}`);
         }
       },
+      onMessageThreadRequest: async (request, from) => {
+        const s = sessionRef.current;
+        if (!s) return;
+        if (!appSettingsRef.current.messagesEnabled) {
+          s.sendMessageThread(
+            {
+              requestId: request.requestId,
+              threads: [],
+              total: 0,
+              error: "messages disabled",
+            },
+            from,
+          );
+          log("message threads denied (messages off)");
+          return;
+        }
+        try {
+          const listed = await listSmsThreads({
+            offset: request.offset,
+            limit: request.limit,
+          });
+          s.sendMessageThread(
+            {
+              requestId: request.requestId,
+              threads: listed.threads,
+              total: listed.total,
+              denied: listed.denied,
+            },
+            from,
+          );
+          log(
+            listed.denied
+              ? "message threads denied (permission)"
+              : `message threads ${listed.threads.length}/${listed.total}`,
+          );
+        } catch (e) {
+          s.sendMessageThread(
+            {
+              requestId: request.requestId,
+              threads: [],
+              total: 0,
+              error: String(e),
+            },
+            from,
+          );
+          log(`message threads failed: ${String(e)}`);
+        }
+      },
+      onMessageListRequest: async (request, from) => {
+        const s = sessionRef.current;
+        if (!s) return;
+        if (!appSettingsRef.current.messagesEnabled) {
+          s.sendMessageIncoming(
+            {
+              requestId: request.requestId,
+              threadId: request.threadId,
+              messages: [],
+              total: 0,
+              error: "messages disabled",
+            },
+            from,
+          );
+          return;
+        }
+        try {
+          const listed = await listSmsMessages(request.threadId, {
+            offset: request.offset,
+            limit: request.limit,
+          });
+          s.sendMessageIncoming(
+            {
+              requestId: request.requestId,
+              threadId: request.threadId,
+              messages: listed.messages,
+              total: listed.total,
+              denied: listed.denied,
+            },
+            from,
+          );
+        } catch (e) {
+          s.sendMessageIncoming(
+            {
+              requestId: request.requestId,
+              threadId: request.threadId,
+              messages: [],
+              total: 0,
+              error: String(e),
+            },
+            from,
+          );
+        }
+      },
+      onMessageSend: async (send, from) => {
+        const s = sessionRef.current;
+        if (!s) return;
+        if (!appSettingsRef.current.messagesEnabled) {
+          s.sendMessageSendResult(
+            {
+              requestId: send.requestId,
+              ok: false,
+              error: "messages disabled",
+            },
+            from,
+          );
+          log("message send denied (messages off)");
+          return;
+        }
+        const result = await sendPhoneSms(send.address, send.body);
+        s.sendMessageSendResult(
+          {
+            requestId: send.requestId,
+            ok: result.ok,
+            ...(result.error ? { error: result.error } : {}),
+          },
+          from,
+        );
+        log(
+          result.ok
+            ? `sms sent to ${send.address}`
+            : `sms send failed: ${result.error ?? "unknown"}`,
+        );
+      },
       onPhotoFetch: async (fetch, from) => {
         const s = sessionRef.current;
         if (!s) return;
@@ -1449,6 +1578,40 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       clearInterval(id);
     };
   }, [session, appSettings.photosEnabled, appSettings.photoBackupEnabled]);
+
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    let lastIncomingId = "";
+    const pushStatus = async () => {
+      const perm = await getSmsPermissionState();
+      if (cancelled || !session.isOpen) return;
+      session.sendMessageStatus({
+        enabled: appSettings.messagesEnabled,
+        denied: !appSettings.messagesEnabled || perm.denied,
+        canSend: appSettings.messagesEnabled && perm.sendGranted,
+      });
+    };
+    const pollIncoming = async () => {
+      if (!appSettings.messagesEnabled || cancelled || !session.isOpen) return;
+      const latest = await latestIncomingSms();
+      if (!latest || cancelled || !session.isOpen) return;
+      if (latest.id === lastIncomingId) return;
+      const first = lastIncomingId === "";
+      lastIncomingId = latest.id;
+      if (first) return;
+      session.sendMessageIncoming({ messages: [latest] });
+    };
+    void pushStatus();
+    void pollIncoming();
+    const statusId = setInterval(() => void pushStatus(), 60_000);
+    const incomingId = setInterval(() => void pollIncoming(), 4_000);
+    return () => {
+      cancelled = true;
+      clearInterval(statusId);
+      clearInterval(incomingId);
+    };
+  }, [session, appSettings.messagesEnabled]);
 
   /**
    * Replay the full notes/secrets/vault snapshot to one host that just

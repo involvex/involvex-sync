@@ -137,6 +137,18 @@ InVx Termux package: `com.involvex.termux_app`.
 - Desktop Connection tab, tray torch/DND, and `isync phone`. Native rebuild
   after pulling `invx-notify` changes.
 
+## Messages inbox
+
+- Opt-in on both sides (default off). Phone: **Share messages with PC**.
+  Desktop: **Show phone messages**.
+- Native `invx-sms` reads the Android SMS/MMS ContentProvider (`READ_SMS`)
+  and sends with `SEND_SMS`. Chat-app databases are never opened.
+- Denied SMS permission degrades to a notification-only inbox: replyable
+  mirrored alerts still use the existing `notification_reply` path.
+- Thread and message lists are paginated text payloads (relay-queue safe).
+  Desktop shows MMS attachment counts; attachment bytes stay on the phone
+  until a later `file_*` fetch. Native rebuild required.
+
 ## Photos browser and backup
 
 - Opt-in on both sides (default off). Phone: **Share photos with PC** and

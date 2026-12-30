@@ -6,6 +6,8 @@ People who sync clipboard between Android and Windows (involvex Sync users / sel
 
 ## Announcement
 
+Messages inbox on involvex Sync: the Windows Messages tab lists SMS/MMS threads from the paired Android phone and can send SMS. Chat apps stay on mirrored notifications and the existing reply path — their databases are never read. Phone **Share messages with PC** and desktop **Show phone messages** must both be on. Denied SMS permission falls back to a notification-only inbox. Needs a native rebuild of the Android app. Details: see the PR / repo `ROADMAP.md` Done item N5.
+
 Phone photos on involvex Sync: the Windows Photos tab can browse the paired Android camera roll, save a photo, and optionally copy new shots into a PC folder by year and month. The phone must enable **Share photos with PC**; backup also needs **Photo backup to PC**. Nothing is deleted on the phone. Large photos prefer LAN. Needs a native rebuild of the Android app. Details: see the PR / repo `ROADMAP.md` Done item N4.
 
 Notification actions on involvex Sync: mirrored Android alerts on the Windows Send tab can run the phone's action buttons, dismiss the notification on both sides, and copy a 4–8 digit one-time code without putting it in shared clipboard history. Phone **Mirror to PC** and desktop **Show phone notifications** must both be on. Needs a native rebuild of the Android app. Details: see the PR / repo `ROADMAP.md` Done item N3.

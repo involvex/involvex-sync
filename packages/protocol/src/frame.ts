@@ -19,6 +19,8 @@ import type {
   NotificationActionRef,
   PhotoFetchKind,
   PhotoListPayload,
+  MessageIncomingPayload,
+  MessageThreadPayload,
   RemoteShell,
   SecretKind,
   WireFrame,
@@ -51,6 +53,13 @@ import {
   sanitizePhotoList,
   sanitizePhotoListRequest,
   sanitizePhotoStatus,
+  sanitizeMessageIncoming,
+  sanitizeMessageListRequest,
+  sanitizeMessageSend,
+  sanitizeMessageSendResult,
+  sanitizeMessageStatus,
+  sanitizeMessageThread,
+  sanitizeMessageThreadRequest,
 } from "./types";
 import { normalizeRelativePath } from "./relativePath";
 import {
@@ -902,6 +911,104 @@ export function photoStatusBody(
   to?: string,
 ): MessageBody | null {
   const clean = sanitizePhotoStatus(status);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function messageStatusBody(
+  from: string,
+  status: {
+    enabled?: unknown;
+    denied?: unknown;
+    canSend?: unknown;
+    ts?: unknown;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeMessageStatus(status);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function messageThreadRequestBody(
+  from: string,
+  request: { requestId: string; offset?: number; limit?: number },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeMessageThreadRequest(request);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function messageThreadBody(
+  from: string,
+  list: {
+    requestId: string;
+    threads?: MessageThreadPayload["threads"];
+    total?: number;
+    denied?: boolean;
+    error?: string;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeMessageThread(list);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function messageListRequestBody(
+  from: string,
+  request: {
+    requestId: string;
+    threadId: string;
+    offset?: number;
+    limit?: number;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeMessageListRequest(request);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function messageIncomingBody(
+  from: string,
+  incoming: {
+    requestId?: string;
+    threadId?: string;
+    messages?: MessageIncomingPayload["messages"];
+    total?: number;
+    denied?: boolean;
+    error?: string;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeMessageIncoming(incoming);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function messageSendBody(
+  from: string,
+  send: {
+    requestId: string;
+    address: string;
+    body: string;
+    threadId?: string;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeMessageSend(send);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function messageSendResultBody(
+  from: string,
+  result: { requestId: string; ok: boolean; error?: string },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeMessageSendResult(result);
   if (!clean) return null;
   return createMessageBody(from, clean, to);
 }

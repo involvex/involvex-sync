@@ -89,6 +89,8 @@ export type DesktopSettings = {
   photoBackupEnabled: boolean;
   /** PC folder for photo backup. Empty = incoming files dir. */
   photoBackupDir: string;
+  /** Show the Messages tab and request SMS threads. Default false. */
+  showPhoneMessages: boolean;
 };
 
 export const RELAY_FILE_RATE_PRESETS: readonly number[] = [
@@ -130,6 +132,7 @@ const defaults: DesktopSettings = {
   showPhonePhotos: false,
   photoBackupEnabled: false,
   photoBackupDir: "",
+  showPhoneMessages: false,
 };
 
 function parseTheme(value: unknown): ThemePreference {

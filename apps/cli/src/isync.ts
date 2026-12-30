@@ -55,7 +55,8 @@ Usage:
 
 Global flags:
   --json                       Machine-readable JSON for status / peers /
-                               notes list / clipboard history / media / phone
+                               notes list / clipboard history / media / phone /
+                               messages
 
 Commands:
   isync status                 Desktop + peer status
@@ -76,6 +77,8 @@ Commands:
   isync share <url>            Send a link to the phone
   isync find                   Ring the phone
   isync speak [text]           Speak text on the phone (stdin if no text)
+  isync messages               List phone SMS/MMS threads
+  isync messages send <number> <text>
   isync media                  Show phone now playing
   isync media play|pause|next|prev|play_pause|volume_up|volume_down
   isync phone                  Show phone torch / DND / ringer / volume / brightness
@@ -92,7 +95,7 @@ Commands:
   isync completions powershell|pwsh|bash|zsh
                                Print a shell completion script
 
-Requires the desktop app running for share / push / find / speak / media / phone / keyboard / screenshot /
+Requires the desktop app running for share / push / find / speak / media / messages / phone / keyboard / screenshot /
 mirror / escrcpy / peers / notes / file / remote / status.
 completions prints a script and does not need the desktop app.
 `);
@@ -305,6 +308,63 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     console.log("find phone sent");
+    return;
+  }
+
+  if (cmd === "messages") {
+    await requireDesktop();
+    const action = (sub ?? "").trim().toLowerCase();
+    if (!action) {
+      const { status, text } = await control("GET", "/v1/messages");
+      if (status >= 400) {
+        console.error(text);
+        process.exit(1);
+      }
+      if (json) {
+        console.log(text);
+        return;
+      }
+      try {
+        const rows = JSON.parse(text) as Array<{
+          address?: string;
+          snippet?: string;
+          source?: string;
+        }>;
+        if (!Array.isArray(rows) || rows.length === 0) {
+          console.log("no phone messages");
+          return;
+        }
+        for (const row of rows) {
+          const src = row.source === "chat" ? "chat" : "sms";
+          console.log(
+            `${src} · ${row.address ?? "?"} · ${row.snippet ?? ""}`.trim(),
+          );
+        }
+      } catch {
+        console.log(text);
+      }
+      return;
+    }
+    if (action !== "send") {
+      console.error("usage: isync messages [send <number> <text>]");
+      process.exit(1);
+    }
+    const address = (rest[0] ?? "").trim();
+    const body = rest.slice(1).join(" ").trim() || (await readStdin());
+    if (!address || !body) {
+      console.error("usage: isync messages send <number> <text>");
+      process.exit(1);
+    }
+    const { status, text } = await control(
+      "POST",
+      "/v1/messages",
+      JSON.stringify({ address, body }),
+    );
+    if (status >= 400) {
+      console.error(text);
+      process.exit(1);
+    }
+    console.log("sms send requested");
     return;
   }
 

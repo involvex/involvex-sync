@@ -14,6 +14,7 @@ export const COMMAND_TREE: Record<
   show: {},
   find: {},
   speak: {},
+  messages: { subs: ["send"] },
   media: {
     subs: [
       "play",
@@ -54,5 +55,6 @@ export const JSON_COMMANDS = [
   "notes",
   "clipboard",
   "media",
+  "messages",
   "phone",
 ] as const;

@@ -83,6 +83,8 @@ bun run isync -- find
 bun run isync -- speak "hello from PC"
 bun run isync -- media
 bun run isync -- media play_pause
+bun run isync -- messages
+bun run isync -- messages send 5550100 "hello from PC"
 bun run isync -- show
 bun run isync -- keyboard type "hello"
 bun run isync -- keyboard key enter
@@ -192,7 +194,7 @@ Release APK: `apps/mobile/android/app/build/outputs/apk/release/app-release.apk`
 2. After accept, status should read **Paired and connected**. Or paste desktop JSON under Advanced and tap **Connect**.
 3. Share a link via Android Share → involvex Sync — the PC browser opens. Send / Find / Files / Sync Keyboard need a live WebSocket (status strip: Live).
 4. On the phone, **Pick save folder** (Files card) so incoming files land on SD / Downloads via Android SAF — not private app storage. Optional **Folder sync → PC** watches a SAF folder while the app is foreground and Live and pushes new/changed files (including subfolders, depth ≤8) to the PC incoming directory.
-5. Remote commands: phone **Run on PC** (PowerShell, opt-in on desktop); PC **Commands** tab for Termux (opt-in on phone) or local `adb shell`. **Speak on phone** (`isync speak`, Send tab) uses the same remote-command opt-in and needs a native rebuild for `expo-speech`. Notification mirroring is opt-in on both sides; when a mirrored alert has a reply action, desktop **Send → Phone notifications** can send a reply back to the phone. Native rebuild required after pulling `invx-notify` changes. Phone **Media session control** plus desktop **Show phone media** shares now playing and play/pause/skip (`isync media`); same Notification access, native rebuild. Phone **Phone quick controls** lets the PC toggle torch, DND, ringer, volume, and brightness (`isync phone`); dedicated opt-in, native rebuild. Phone **Share photos with PC** plus desktop **Show phone photos** browses the camera roll and can back up new photos by year/month; MediaStore permission and a native rebuild required. Large photos prefer LAN.
+5. Remote commands: phone **Run on PC** (PowerShell, opt-in on desktop); PC **Commands** tab for Termux (opt-in on phone) or local `adb shell`. **Speak on phone** (`isync speak`, Send tab) uses the same remote-command opt-in and needs a native rebuild for `expo-speech`. Notification mirroring is opt-in on both sides; when a mirrored alert has a reply action, desktop **Send → Phone notifications** can send a reply back to the phone. Native rebuild required after pulling `invx-notify` changes. Phone **Media session control** plus desktop **Show phone media** shares now playing and play/pause/skip (`isync media`); same Notification access, native rebuild. Phone **Phone quick controls** lets the PC toggle torch, DND, ringer, volume, and brightness (`isync phone`); dedicated opt-in, native rebuild. Phone **Share photos with PC** plus desktop **Show phone photos** browses the camera roll and can back up new photos by year/month; MediaStore permission and a native rebuild required. Large photos prefer LAN. Phone **Share messages with PC** plus desktop **Show phone messages** lists SMS/MMS threads, sends SMS, and falls back to mirrored chat notifications when SMS permission is denied (`isync messages`). Native rebuild required. Chat-app databases are never read.
 6. Away from home: mode `relay` (Cloudflare) or `myfritz` with your forwarded host — not for first-time LAN pair.
 
 LAN pairing uses cleartext `ws://` (Android `usesCleartextTraffic`). Rebuild the Android
