@@ -380,7 +380,7 @@ photos prefer LAN. Denied MediaStore access falls back to the existing file
 picker. Native rebuild. N7 resume should land before relying on backup of
 large rolls.
 
-### N5. Messages inbox v1 (SMS/MMS + chat notifications) — **L**
+### N5. Messages inbox v1 (SMS/MMS + chat notifications) — **L** — done
 
 `message_thread` / `message_incoming` / `message_send` payloads (text-sized,
 relay-safe). Phone module with `READ_SMS` / `SEND_SMS`, runtime-gated, plus a
