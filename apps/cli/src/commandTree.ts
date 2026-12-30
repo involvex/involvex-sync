@@ -14,6 +14,17 @@ export const COMMAND_TREE: Record<
   show: {},
   find: {},
   speak: {},
+  media: {
+    subs: [
+      "play",
+      "pause",
+      "play_pause",
+      "next",
+      "prev",
+      "volume_up",
+      "volume_down",
+    ],
+  },
   share: {},
   peers: {},
   peer: { subs: ["use"] },
@@ -28,9 +39,16 @@ export const COMMAND_TREE: Record<
   screenshot: {},
   mirror: { subs: ["start", "stop"] },
   escrcpy: { subs: ["open"] },
+  completions: { subs: ["powershell", "pwsh", "bash", "zsh"] },
 };
 
 export const TOP_LEVEL_COMMANDS = Object.keys(COMMAND_TREE);
 
 /** Commands that support machine-readable `--json` output. */
-export const JSON_COMMANDS = ["status", "peers", "notes", "clipboard"] as const;
+export const JSON_COMMANDS = [
+  "status",
+  "peers",
+  "notes",
+  "clipboard",
+  "media",
+] as const;

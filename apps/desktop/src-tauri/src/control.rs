@@ -24,6 +24,20 @@ pub struct ControlSnapshot {
     pub notes: Vec<ControlNote>,
     #[serde(default)]
     pub clipboard_history: Vec<ControlClipboardHistory>,
+    #[serde(default)]
+    pub media: Option<ControlMedia>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlMedia {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub playback: String,
+    #[serde(default)]
+    pub volume_percent: Option<u8>,
+    pub ts: i64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -350,6 +364,36 @@ async fn handle(
         ("POST", "/v1/find") | ("POST", "/find") => {
             let _ = app.emit("isync-find", true);
             (202, "application/json", r#"{"ok":true}"#.into())
+        }
+        ("GET", "/v1/media") => {
+            let media = snap.lock().media.clone();
+            (
+                200,
+                "application/json",
+                serde_json::to_string(&media).unwrap_or_else(|_| "null".into()),
+            )
+        }
+        ("POST", "/v1/media") => {
+            let action = body.trim().to_ascii_lowercase();
+            let allowed = [
+                "play",
+                "pause",
+                "play_pause",
+                "next",
+                "prev",
+                "volume_up",
+                "volume_down",
+            ];
+            if !allowed.contains(&action.as_str()) {
+                (
+                    400,
+                    "application/json",
+                    r#"{"ok":false,"error":"action must be play, pause, play_pause, next, prev, volume_up, or volume_down"}"#.into(),
+                )
+            } else {
+                let _ = app.emit("isync-media", action);
+                (202, "application/json", r#"{"ok":true}"#.into())
+            }
         }
         ("POST", "/v1/speak") | ("POST", "/speak") => {
             let text = body.trim().to_string();

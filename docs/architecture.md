@@ -116,6 +116,16 @@ InVx Termux package: `com.involvex.termux_app`.
   back to the originating phone. The phone delivers it via the notification
   listener; dismissed or non-replyable notifications fail closed.
 
+## Media session control
+
+- Opt-in on both sides (default off).
+- Phone: **Media session control** plus Notification access. `invx-notify`
+  reads the active `MediaSession` (title/artist/album/playback/volume) and
+  applies transport controls. Needs a native rebuild after pulling this module.
+- Desktop: **Show phone media** → Send tab HUD and `isync media`.
+- Wire: encrypted `media_state` (phone → PC) and `media_control` (PC → phone).
+  Artwork is not sent. No audio stream over Sync.
+
 ## Desktop tray
 
 - Close / minimize hides the main window; process stays in the system tray.

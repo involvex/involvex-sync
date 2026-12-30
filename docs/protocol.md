@@ -24,7 +24,7 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `adb_screencap_request`,
 `screen_stream`, `note_upsert`, `note_delete`, `secret_upsert`,
 `secret_delete`, `vault_key_share`, `clipboard_history_upsert`,
-`clipboard_history_delete`, `device_status`.
+`clipboard_history_delete`, `device_status`, `media_state`, `media_control`.
 
 Chunked files: soft cap 100 MiB, ~64 KiB decoded chunks, `sha256` on
 `file_done`. Legacy `file_transfer` remains for ≤2 MiB.
@@ -110,6 +110,21 @@ recently answered a ping (do not fill the offline mailbox). Cap outbound
 rate at about once per 60 s per peer (`DEVICE_STATUS_MIN_INTERVAL_MS`).
 Receivers drop samples older than ~2 minutes (`DEVICE_STATUS_MAX_AGE_MS`).
 SSID / Wi‑Fi metadata is intentionally omitted (needs location permission).
+
+`media_state` (phone → desktop): `{ title, artist, album, playback, packageName?, volumePercent?, ts }`.
+`playback` is `playing` | `paused` | `stopped` | `none`. Title/artist/album cap
+200 chars; artwork is omitted. Text-only and relay-queue friendly. Send only
+while the peer has recently answered a ping. A changed now-playing key is sent
+immediately. Unchanged now-playing is refreshed about every 30 s so receivers
+do not drop a still-active session. Receivers drop samples older than ~2
+minutes (`MEDIA_STATE_MAX_AGE_MS`). Phone publishes only when **Media session
+control** is on (needs Notification access).
+
+`media_control` (PC → phone): `{ action }` where `action` is `play` | `pause` |
+`play_pause` | `next` | `prev` | `volume_up` | `volume_down`. The phone honours
+the frame only when **Media session control** is on and a Notification
+Listener is connected. Desktop Send / Settings **Show phone media** and
+`isync media` use this payload.
 
 ## Signed envelope
 

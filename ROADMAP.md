@@ -7,7 +7,6 @@ phone controls), KDE Connect power-user features second.
 
 ## Now
 
-- [ ] N1. Media session control (promoted B4)
 - [ ] N2. Phone quick controls: torch, DND, ringer, volume, brightness
 - [ ] N3. Notification actions, dismiss sync, OTP copy
 - [ ] N4. Photos browser + photo backup
@@ -35,6 +34,7 @@ phone controls), KDE Connect power-user features second.
 
 ## Done
 
+- [x] N1. Media session control (promoted B4)
 - [x] A1. Clipboard history: search, pin/favourites, retention settings
 - [x] A3. Connection quality (RTT) indicator
 - [x] A4. `isync --json` + shell completions

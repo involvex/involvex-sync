@@ -15,6 +15,21 @@ export type NotificationReplyResult = {
   error?: string;
 };
 
+export type PhoneMediaState = {
+  title: string;
+  artist: string;
+  album: string;
+  playback: "playing" | "paused" | "stopped" | "none";
+  packageName?: string;
+  volumePercent?: number;
+  ts: number;
+};
+
+export type MediaControlResult = {
+  ok: boolean;
+  error?: string;
+};
+
 type Subscription = { remove: () => void };
 
 type InvxNotifyNative = {
@@ -26,9 +41,17 @@ type InvxNotifyNative = {
     notificationKey: string,
     text: string,
   ): Promise<NotificationReplyResult>;
+  isMediaEnabled(): Promise<boolean>;
+  setMediaEnabled(enabled: boolean): Promise<boolean>;
+  getMediaState(): Promise<PhoneMediaState>;
+  controlMedia(action: string): Promise<MediaControlResult>;
   addListener(
     event: "onNotification",
     listener: (event: MirroredNotification) => void,
+  ): Subscription;
+  addListener(
+    event: "onMediaState",
+    listener: (event: PhoneMediaState) => void,
   ): Subscription;
 };
 
@@ -77,4 +100,37 @@ export function addNotificationMirrorListener(
 ): Subscription {
   if (!native?.addListener) return { remove: () => undefined };
   return native.addListener("onNotification", listener);
+}
+
+export async function isMediaControlEnabled(): Promise<boolean> {
+  if (Platform.OS !== "android" || !native?.isMediaEnabled) return false;
+  return native.isMediaEnabled();
+}
+
+export async function setMediaControlEnabled(
+  enabled: boolean,
+): Promise<boolean> {
+  if (!native?.setMediaEnabled) return false;
+  return native.setMediaEnabled(enabled);
+}
+
+export async function getPhoneMediaState(): Promise<PhoneMediaState | null> {
+  if (Platform.OS !== "android" || !native?.getMediaState) return null;
+  return native.getMediaState();
+}
+
+export async function controlPhoneMedia(
+  action: string,
+): Promise<MediaControlResult> {
+  if (Platform.OS !== "android" || !native?.controlMedia) {
+    return { ok: false, error: "notify module unavailable" };
+  }
+  return native.controlMedia(action);
+}
+
+export function addMediaStateListener(
+  listener: (state: PhoneMediaState) => void,
+): Subscription {
+  if (!native?.addListener) return { remove: () => undefined };
+  return native.addListener("onMediaState", listener);
 }

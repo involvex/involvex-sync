@@ -8,7 +8,8 @@
   },
   "scripts": {
     "isync": "bun run src/isync.ts",
-    "check": "bun check"
+    "check": "bun check",
+    "test": "bun test"
   },
   "dependencies": {
     "@involvex/protocol": "workspace:*"

@@ -6,6 +6,8 @@ import {
   decryptFrame,
   deviceStatusBody,
   encryptFrame,
+  mediaControlBody,
+  mediaStateBody,
   speakTextBody,
   notificationMirrorBody,
   notificationReplyBody,
@@ -23,6 +25,10 @@ import {
   MAX_NOTIFICATION_REPLY_CHARS,
   clampBatteryPercent,
   isFreshDeviceStatus,
+  isFreshMediaState,
+  isMediaControlAction,
+  sanitizeMediaState,
+  MAX_MEDIA_FIELD_CHARS,
 } from "./types";
 import { ChunkAssembler } from "./transfer";
 import {
@@ -444,5 +450,77 @@ describe("device_status payloads", () => {
         ts: Number.NaN,
       }),
     ).toBeNull();
+  });
+});
+
+describe("media payloads", () => {
+  test("sanitizeMediaState clips fields and rejects bad ts", () => {
+    const clean = sanitizeMediaState({
+      title: `  ${"t".repeat(MAX_MEDIA_FIELD_CHARS + 8)}  `,
+      artist: " Artist ",
+      album: 12,
+      playback: "playing",
+      packageName: " com.spotify.music ",
+      volumePercent: 41.6,
+      ts: 99,
+    });
+    expect(clean).toEqual({
+      title: "t".repeat(MAX_MEDIA_FIELD_CHARS),
+      artist: "Artist",
+      album: "",
+      playback: "playing",
+      packageName: "com.spotify.music",
+      volumePercent: 42,
+      ts: 99,
+    });
+    expect(
+      sanitizeMediaState({ playback: "playing", ts: Number.NaN }),
+    ).toBeNull();
+    expect(sanitizeMediaState({ playback: "nope", ts: 1 })?.playback).toBe(
+      "none",
+    );
+  });
+
+  test("mediaStateBody and mediaControlBody roundtrip", () => {
+    const phone = generateDeviceKeys();
+    const desktop = generateDeviceKeys();
+    const body = mediaStateBody(phone.deviceId, {
+      title: "Song",
+      artist: "Band",
+      album: "LP",
+      playback: "paused",
+      volumePercent: 10,
+      ts: 5,
+    });
+    expect(body?.payload).toEqual({
+      type: "media_state",
+      title: "Song",
+      artist: "Band",
+      album: "LP",
+      playback: "paused",
+      volumePercent: 10,
+      ts: 5,
+    });
+    if (!body) return;
+    const frame = encryptFrame(body, phone, {
+      deviceId: desktop.deviceId,
+      ed25519PublicKey: desktop.ed25519.publicKey,
+      x25519PublicKey: desktop.x25519.publicKey,
+    });
+    const opened = decryptFrame(frame, desktop, {
+      deviceId: phone.deviceId,
+      ed25519PublicKey: phone.ed25519.publicKey,
+      x25519PublicKey: phone.x25519.publicKey,
+    });
+    expect(opened.ok).toBe(true);
+    if (opened.ok) expect(opened.body.payload).toEqual(body.payload);
+
+    expect(mediaControlBody("desktop", "play_pause")?.payload).toEqual({
+      type: "media_control",
+      action: "play_pause",
+    });
+    expect(mediaControlBody("desktop", "seek")).toBeNull();
+    expect(isMediaControlAction("next")).toBe(true);
+    expect(isFreshMediaState(1_000, 1_000)).toBe(true);
   });
 });

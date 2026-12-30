@@ -36,6 +36,8 @@ export type MobileAppSettings = {
    * Default false.
    */
   allowRemoteTermux: boolean;
+  /** Share now-playing metadata and accept PC media controls. Default false. */
+  mediaControlEnabled: boolean;
   /** Auto-push clipboard changes while foreground or Sync Keyboard IME. */
   autoClipboardSync: boolean;
   /** Include images in auto clipboard sync. */
@@ -67,6 +69,7 @@ export const defaultMobileAppSettings: MobileAppSettings = {
   incomingFilesUri: "",
   incomingFilesLabel: "",
   allowRemoteTermux: false,
+  mediaControlEnabled: false,
   autoClipboardSync: false,
   autoClipboardImages: true,
   shizukuClipboardEnabled: false,
@@ -125,6 +128,10 @@ export async function loadAppSettings(): Promise<MobileAppSettings> {
         typeof parsed.allowRemoteTermux === "boolean"
           ? parsed.allowRemoteTermux
           : defaults.allowRemoteTermux,
+      mediaControlEnabled:
+        typeof parsed.mediaControlEnabled === "boolean"
+          ? parsed.mediaControlEnabled
+          : defaults.mediaControlEnabled,
       autoClipboardSync:
         typeof parsed.autoClipboardSync === "boolean"
           ? parsed.autoClipboardSync
@@ -187,6 +194,10 @@ export async function saveAppSettings(
       typeof patch.allowRemoteTermux === "boolean"
         ? patch.allowRemoteTermux
         : current.allowRemoteTermux,
+    mediaControlEnabled:
+      typeof patch.mediaControlEnabled === "boolean"
+        ? patch.mediaControlEnabled
+        : current.mediaControlEnabled,
     autoClipboardSync:
       typeof patch.autoClipboardSync === "boolean"
         ? patch.autoClipboardSync

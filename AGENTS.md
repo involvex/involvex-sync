@@ -63,11 +63,15 @@ bun run isync -- clipboard resend <id>
 bun run isync -- share https://example.com
 bun run isync -- find
 bun run isync -- speak "hello from PC"
+bun run isync -- media
+bun run isync -- media play_pause
 bun run isync -- show
 bun run isync -- keyboard type "hello"
 bun run isync -- keyboard key enter
+bun run isync -- completions powershell
 # optional global shim: bun link --cwd apps/cli
-# completions: bun run scripts/generate-isync-completions.ts → scripts/completions/
+# completions: isync completions powershell|bash|zsh
+# regenerate checked-in copies: bun run scripts/generate-isync-completions.ts → scripts/completions/
 ```
 
 ### Mobile (Expo / Android)
@@ -177,6 +181,7 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - Relay PairRoom must restore admitted sockets from WebSocket attachments after Durable Object hibernation; in-memory `sessions` alone is wiped on wake.
 - `device_status` (phone battery) must send only after a recent pong and ≤1/min per peer so offline relay queues are not filled; receivers drop samples older than ~2 minutes.
 - Notification replies reuse the Mirror to PC / Show phone notifications gates; `invx-notify` reply delivery needs a native rebuild.
+- Media session control reuses the Notification Listener (`invx-notify`); phone **Media session control** and desktop **Show phone media** are separate opt-ins. Artwork stays off the wire. Native rebuild required.
 - Peer `label` / `color` are local display fields; routing still uses `deviceId`. Clipboard auto-sync rules (`invx.clipboard.rules`) may skip or route, never auto-open URLs.
 
 ### Sources used

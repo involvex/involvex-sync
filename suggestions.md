@@ -330,7 +330,7 @@ diagnose "why did my clipboard not arrive" without decrypting anything.
 
 These N-items are the current [`ROADMAP.md`](ROADMAP.md) Now queue, in order.
 
-### N1. Media session control — **M/L** (promoted B4)
+### N1. Media session control — **M/L** (promoted B4) — done
 
 Phone Link / KDE Connect both treat media HUD as core. New `media_state` /
 `media_control` payloads in `packages/protocol/src/types.ts`. Phone-side hook:

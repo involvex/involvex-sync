@@ -11,6 +11,8 @@ import {
   type PairConfirmPayload,
   type PairRequestPayload,
   type PeerPublicKeys,
+  type MediaControlAction,
+  type MediaStateFields,
   type RemoteShell,
   type SecretDeletePayload,
   type SecretUpsertPayload,
@@ -28,6 +30,10 @@ import {
   clipboardHistoryUpsertBody,
   clipboardUpdateBody,
   clampBatteryPercent,
+  isFreshMediaState,
+  isMediaControlAction,
+  mediaControlBody,
+  sanitizeMediaState,
   createMessageBody,
   decryptFrame,
   encryptFrame,
@@ -212,6 +218,8 @@ export type SessionHandlers = {
     deviceId: string,
     status: { batteryPercent: number; charging: boolean; ts: number },
   ) => void;
+  /** Latest phone now-playing metadata for one peer. */
+  onMediaState?: (deviceId: string, state: MediaStateFields) => void;
   onLog: (line: string) => void;
 };
 
@@ -242,6 +250,8 @@ export class SyncSession {
   private rttByDevice = new Map<string, number>();
   /** Last phone battery reading per peer. */
   private deviceStatusByDevice = new Map<string, DeviceStatusReading>();
+  /** Last phone now-playing reading per peer. */
+  private mediaStateByDevice = new Map<string, MediaStateFields>();
   /**
    * Pair requests waiting for a decision, each tagged with the socket it
    * arrived on: the accept/reject must go back the same way.
@@ -380,6 +390,7 @@ export class SyncSession {
         this.connByDevice.delete(deviceId);
         this.rttByDevice.delete(deviceId);
         this.deviceStatusByDevice.delete(deviceId);
+        this.mediaStateByDevice.delete(deviceId);
       }
     }
   }
@@ -410,6 +421,23 @@ export class SyncSession {
   activeDeviceStatus(): DeviceStatusReading | undefined {
     if (!this.activePeerId) return undefined;
     return this.deviceStatusFor(this.activePeerId);
+  }
+
+  /** Last known now-playing reading for one peer, if fresh. */
+  mediaStateFor(deviceId: string): MediaStateFields | undefined {
+    const reading = this.mediaStateByDevice.get(deviceId);
+    if (!reading) return undefined;
+    if (!isFreshMediaState(reading.ts)) {
+      this.mediaStateByDevice.delete(deviceId);
+      return undefined;
+    }
+    return reading;
+  }
+
+  /** Last known now-playing reading for the active peer. */
+  activeMediaState(): MediaStateFields | undefined {
+    if (!this.activePeerId) return undefined;
+    return this.mediaStateFor(this.activePeerId);
   }
 
   /**
@@ -1017,6 +1045,19 @@ export class SyncSession {
         this.handlers.onDeviceStatus?.(body.from, reading);
         break;
       }
+      case "media_state": {
+        const clean = sanitizeMediaState(payload);
+        if (!clean || !isFreshMediaState(clean.ts)) {
+          this.handlers.onLog("drop: stale or invalid media_state");
+          break;
+        }
+        this.mediaStateByDevice.set(body.from, clean);
+        this.handlers.onMediaState?.(body.from, clean);
+        break;
+      }
+      case "media_control":
+        this.handlers.onLog("drop: media_control is phone-only");
+        break;
       default:
         this.handlers.onLog("drop: unknown payload");
     }
@@ -1327,6 +1368,17 @@ export class SyncSession {
   async sendSpeakText(text: string): Promise<void> {
     const body = speakTextBody(this.local.deviceId, text, this.peer?.deviceId);
     if (!body) throw new Error("empty speak text");
+    await this.sendBody(body);
+  }
+
+  async sendMediaControl(action: MediaControlAction): Promise<void> {
+    if (!isMediaControlAction(action)) throw new Error("bad media action");
+    const body = mediaControlBody(
+      this.local.deviceId,
+      action,
+      this.peer?.deviceId,
+    );
+    if (!body) throw new Error("bad media action");
     await this.sendBody(body);
   }
 

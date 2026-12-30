@@ -38,6 +38,8 @@ export function parseClipboardHistoryMax(value: unknown): ClipboardHistoryMax {
 export type DesktopSettings = {
   /** Show mirrored phone notifications as OS toasts. Default false. */
   showPhoneNotifications: boolean;
+  /** Show phone now-playing HUD and send media controls. Default false. */
+  showPhoneMedia: boolean;
   /** Send keystrokes to the phone Sync Keyboard. Default false. */
   sendKeysToPhone: boolean;
   /** Directory for incoming files. Empty = Downloads/involvex-Sync. */
@@ -81,6 +83,7 @@ export type DesktopSettings = {
 
 const defaults: DesktopSettings = {
   showPhoneNotifications: false,
+  showPhoneMedia: false,
   sendKeysToPhone: false,
   incomingFilesDir: "",
   allowRemotePwsh: false,
