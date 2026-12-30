@@ -6,6 +6,8 @@ import {
   MAX_CHUNKED_FILE_BYTES,
   MAX_CLIPBOARD_IMAGE_BYTES,
   MAX_FILE_ACK_BITMAP_CHARS,
+  MAX_PHOTO_THUMB_BYTES,
+  normalizeFileTransferPurpose,
   type FileTransferPurpose,
 } from "./types";
 
@@ -140,6 +142,29 @@ export function assertClipboardImageSize(size: number): void {
   }
 }
 
+export function assertPhotoThumbSize(size: number): void {
+  if (size > MAX_PHOTO_THUMB_BYTES) {
+    throw new Error(
+      `photo thumbnail too large (${size} > ${MAX_PHOTO_THUMB_BYTES})`,
+    );
+  }
+}
+
+export function assertPurposeSize(
+  purpose: FileTransferPurpose,
+  size: number,
+): void {
+  if (purpose === "clipboard") {
+    assertClipboardImageSize(size);
+    return;
+  }
+  if (purpose === "photo_thumb") {
+    assertPhotoThumbSize(size);
+    return;
+  }
+  assertSendableSize(size);
+}
+
 /**
  * Stream chunk base64 payloads one slice at a time (no full-file base64,
  * no chunks[] array). Caller sends offer → each chunk → done with digest.
@@ -243,10 +268,14 @@ export class ChunkAssembler {
     hash?: string;
     relativePath?: string;
   }) {
-    const purpose = offer.purpose === "clipboard" ? "clipboard" : "file";
+    const purpose = normalizeFileTransferPurpose(offer.purpose);
     if (purpose === "clipboard") {
       if (offer.size > MAX_CLIPBOARD_IMAGE_BYTES) {
         throw new Error("clipboard offer exceeds size cap");
+      }
+    } else if (purpose === "photo_thumb") {
+      if (offer.size > MAX_PHOTO_THUMB_BYTES) {
+        throw new Error("photo thumbnail offer exceeds size cap");
       }
     } else if (offer.size > MAX_CHUNKED_FILE_BYTES) {
       throw new Error("offer exceeds size cap");
@@ -312,7 +341,7 @@ export class ChunkAssembler {
       return false;
     }
     if (offer.name !== this.name) return false;
-    const purpose = offer.purpose === "clipboard" ? "clipboard" : "file";
+    const purpose = normalizeFileTransferPurpose(offer.purpose);
     if (purpose !== this.purpose) return false;
     if (this.hash && offer.hash && this.hash !== offer.hash) return false;
     const relativePath = normalizeRelativePath(offer.relativePath);

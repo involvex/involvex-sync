@@ -14,8 +14,11 @@ import type {
   KeyboardKeyId,
   KeyboardReceiverMode,
   MessageBody,
+  FileTransferPurpose,
   MessagePayload,
   NotificationActionRef,
+  PhotoFetchKind,
+  PhotoListPayload,
   RemoteShell,
   SecretKind,
   WireFrame,
@@ -43,6 +46,11 @@ import {
   sanitizeMediaState,
   sanitizeNotificationActions,
   sanitizePhoneQuickState,
+  normalizeFileTransferPurpose,
+  sanitizePhotoFetch,
+  sanitizePhotoList,
+  sanitizePhotoListRequest,
+  sanitizePhotoStatus,
 } from "./types";
 import { normalizeRelativePath } from "./relativePath";
 import {
@@ -202,13 +210,16 @@ export function fileTransferBody(
     mimeType: string;
     dataBase64: string;
     size: number;
-    purpose?: "file" | "clipboard";
+    purpose?: FileTransferPurpose;
     hash?: string;
     relativePath?: string;
   },
   to?: string,
 ): MessageBody {
   const relativePath = normalizeRelativePath(file.relativePath);
+  const purpose = file.purpose
+    ? normalizeFileTransferPurpose(file.purpose)
+    : undefined;
   return createMessageBody(
     from,
     {
@@ -217,7 +228,7 @@ export function fileTransferBody(
       mimeType: file.mimeType,
       dataBase64: file.dataBase64,
       size: file.size,
-      ...(file.purpose ? { purpose: file.purpose } : {}),
+      ...(purpose && purpose !== "file" ? { purpose } : {}),
       ...(file.hash ? { hash: file.hash } : {}),
       ...(relativePath ? { relativePath } : {}),
     },
@@ -444,7 +455,7 @@ export function fileOfferBody(
     mimeType: string;
     size: number;
     totalChunks: number;
-    purpose?: "file" | "clipboard";
+    purpose?: FileTransferPurpose;
     hash?: string;
     relativePath?: string;
     offset?: number;
@@ -459,7 +470,10 @@ export function fileOfferBody(
     size: offer.size,
     totalChunks: offer.totalChunks,
   };
-  if (offer.purpose) payload.purpose = offer.purpose;
+  const purpose = offer.purpose
+    ? normalizeFileTransferPurpose(offer.purpose)
+    : undefined;
+  if (purpose && purpose !== "file") payload.purpose = purpose;
   if (offer.hash) payload.hash = offer.hash;
   const relativePath = normalizeRelativePath(offer.relativePath);
   if (relativePath) payload.relativePath = relativePath;
@@ -829,6 +843,67 @@ export function phoneControlBody(
     );
   }
   return createMessageBody(from, { type: "phone_control", action }, to);
+}
+
+export function photoListRequestBody(
+  from: string,
+  request: {
+    requestId: string;
+    albumId?: string;
+    offset?: number;
+    limit?: number;
+    sinceMs?: number;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizePhotoListRequest(request);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function photoListBody(
+  from: string,
+  list: {
+    requestId: string;
+    albums?: PhotoListPayload["albums"];
+    photos?: PhotoListPayload["photos"];
+    total?: number;
+    denied?: boolean;
+    partial?: boolean;
+    error?: string;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizePhotoList(list);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function photoFetchBody(
+  from: string,
+  fetch: { requestId: string; photoId: string; kind: PhotoFetchKind },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizePhotoFetch(fetch);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function photoStatusBody(
+  from: string,
+  status: {
+    enabled?: unknown;
+    backupEnabled?: unknown;
+    denied?: unknown;
+    partial?: unknown;
+    newestTakenAt?: unknown;
+    ts?: unknown;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizePhotoStatus(status);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
 }
 
 export function phoneQuickStateBody(

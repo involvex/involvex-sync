@@ -167,4 +167,28 @@ describe("chunked transfer", () => {
       fileAckBody(keys.deviceId, { transferId: "", offset: 0 }),
     ).toBeNull();
   });
+
+  test("assembler keeps photo purpose and rejects oversized thumbs", () => {
+    const asm = new ChunkAssembler({
+      transferId: "p1",
+      name: "9.jpg",
+      mimeType: "image/jpeg",
+      size: 12,
+      totalChunks: 1,
+      purpose: "photo_backup",
+      relativePath: "2026/12/9.jpg",
+    });
+    expect(asm.purpose).toBe("photo_backup");
+    expect(asm.relativePath).toBe("2026/12/9.jpg");
+    expect(() => {
+      new ChunkAssembler({
+        transferId: "p2",
+        name: "9.jpg",
+        mimeType: "image/jpeg",
+        size: 300_000,
+        totalChunks: 5,
+        purpose: "photo_thumb",
+      });
+    }).toThrow(/thumbnail/);
+  });
 });

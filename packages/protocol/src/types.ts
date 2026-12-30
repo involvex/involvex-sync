@@ -55,7 +55,11 @@ export type MessageType =
   | "media_state"
   | "media_control"
   | "phone_control"
-  | "phone_quick_state";
+  | "phone_quick_state"
+  | "photo_list_request"
+  | "photo_list"
+  | "photo_fetch"
+  | "photo_status";
 
 /** Max decoded file size for legacy single-shot base64 transfer (2 MiB). */
 export const MAX_FILE_TRANSFER_BYTES = 2 * 1024 * 1024;
@@ -82,7 +86,37 @@ export const FILE_TRANSFER_RESUME_TTL_MS = 10 * 60_000;
 export const MAX_FILE_ACK_BITMAP_CHARS = 512;
 
 /** Why a file_* payload was sent. Default / omit = normal file save. */
-export type FileTransferPurpose = "file" | "clipboard";
+export type FileTransferPurpose =
+  "file" | "clipboard" | "photo" | "photo_thumb" | "photo_backup";
+
+export const FILE_TRANSFER_PURPOSES: readonly FileTransferPurpose[] = [
+  "file",
+  "clipboard",
+  "photo",
+  "photo_thumb",
+  "photo_backup",
+] as const;
+
+export function isFileTransferPurpose(
+  value: unknown,
+): value is FileTransferPurpose {
+  return (
+    typeof value === "string" &&
+    (FILE_TRANSFER_PURPOSES as readonly string[]).includes(value)
+  );
+}
+
+/** Unknown or omitted purpose stays a normal file save (older peers). */
+export function normalizeFileTransferPurpose(
+  value: unknown,
+): FileTransferPurpose {
+  return isFileTransferPurpose(value) ? value : "file";
+}
+
+/** Clipboard images may use the relay; other purposes follow the file policy. */
+export function filePurposeUsesLanOnly(purpose: FileTransferPurpose): boolean {
+  return purpose !== "clipboard";
+}
 
 /** Max characters per keyboard_text frame. */
 export const MAX_KEYBOARD_TEXT_CHARS = 2000;
@@ -824,6 +858,304 @@ export function sanitizeMediaState(input: {
   };
 }
 
+/** Photos per `photo_list` page. Keeps the frame under the relay live cap. */
+export const MAX_PHOTO_LIST_PAGE = 20;
+
+/** Albums returned with a photo list. */
+export const MAX_PHOTO_ALBUMS = 24;
+
+export const MAX_PHOTO_ID_CHARS = 32;
+export const MAX_PHOTO_NAME_CHARS = 120;
+export const MAX_PHOTO_ALBUM_NAME_CHARS = 64;
+export const MAX_PHOTO_MIME_CHARS = 64;
+export const MAX_PHOTO_REQUEST_ID_CHARS = 32;
+
+/** Decoded thumbnail cap. Full photos use the chunked file cap. */
+export const MAX_PHOTO_THUMB_BYTES = 256 * 1024;
+
+export const PHOTO_FETCH_KINDS = ["thumb", "full", "backup"] as const;
+export type PhotoFetchKind = (typeof PHOTO_FETCH_KINDS)[number];
+
+export type PhotoAlbumRef = {
+  id: string;
+  name: string;
+  count: number;
+};
+
+export type PhotoItemRef = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  takenAt: number;
+  albumId: string;
+  width?: number;
+  height?: number;
+};
+
+/** PC → phone. Metadata only; bytes travel later on `file_*`. */
+export type PhotoListRequestPayload = {
+  type: "photo_list_request";
+  requestId: string;
+  albumId?: string;
+  offset?: number;
+  limit?: number;
+  /** When set, only items with takenAt >= sinceMs. */
+  sinceMs?: number;
+};
+
+/** Phone → PC. `denied` means MediaStore access is missing. */
+export type PhotoListPayload = {
+  type: "photo_list";
+  requestId: string;
+  albums: PhotoAlbumRef[];
+  photos: PhotoItemRef[];
+  total: number;
+  denied?: boolean;
+  partial?: boolean;
+  error?: string;
+};
+
+/** PC → phone. Phone answers with a purpose-tagged `file_*` transfer. */
+export type PhotoFetchPayload = {
+  type: "photo_fetch";
+  requestId: string;
+  photoId: string;
+  kind: PhotoFetchKind;
+};
+
+/** Phone → PC opt-in snapshot. Text-sized, relay-safe. */
+export type PhotoStatusPayload = {
+  type: "photo_status";
+  enabled: boolean;
+  backupEnabled: boolean;
+  denied: boolean;
+  partial: boolean;
+  newestTakenAt?: number;
+  ts: number;
+};
+
+export function isPhotoFetchKind(value: unknown): value is PhotoFetchKind {
+  return (
+    typeof value === "string" &&
+    (PHOTO_FETCH_KINDS as readonly string[]).includes(value)
+  );
+}
+
+export function clipPhotoField(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  return value.trim().slice(0, max);
+}
+
+export function sanitizePhotoId(value: unknown): string {
+  const id = clipPhotoField(value, MAX_PHOTO_ID_CHARS);
+  return /^[0-9]+$/.test(id) ? id : "";
+}
+
+export function sanitizePhotoAlbum(input: unknown): PhotoAlbumRef | null {
+  if (!input || typeof input !== "object") return null;
+  const raw = input as { id?: unknown; name?: unknown; count?: unknown };
+  const id = sanitizePhotoId(raw.id);
+  const name = clipPhotoField(raw.name, MAX_PHOTO_ALBUM_NAME_CHARS);
+  if (!id || !name) return null;
+  const count =
+    typeof raw.count === "number" && Number.isFinite(raw.count)
+      ? Math.max(0, Math.floor(raw.count))
+      : 0;
+  return { id, name, count };
+}
+
+export function sanitizePhotoItem(input: unknown): PhotoItemRef | null {
+  if (!input || typeof input !== "object") return null;
+  const raw = input as {
+    id?: unknown;
+    name?: unknown;
+    mimeType?: unknown;
+    size?: unknown;
+    takenAt?: unknown;
+    albumId?: unknown;
+    width?: unknown;
+    height?: unknown;
+  };
+  const id = sanitizePhotoId(raw.id);
+  const name = clipPhotoField(raw.name, MAX_PHOTO_NAME_CHARS);
+  const albumId = sanitizePhotoId(raw.albumId);
+  if (!id || !name || !albumId) return null;
+  const size =
+    typeof raw.size === "number" && Number.isFinite(raw.size) && raw.size >= 0
+      ? Math.floor(raw.size)
+      : 0;
+  const takenAt =
+    typeof raw.takenAt === "number" && Number.isFinite(raw.takenAt)
+      ? Math.max(0, Math.floor(raw.takenAt))
+      : 0;
+  const mimeType =
+    clipPhotoField(raw.mimeType, MAX_PHOTO_MIME_CHARS) || "image/jpeg";
+  const width =
+    typeof raw.width === "number" && Number.isFinite(raw.width) && raw.width > 0
+      ? Math.floor(raw.width)
+      : undefined;
+  const height =
+    typeof raw.height === "number" &&
+    Number.isFinite(raw.height) &&
+    raw.height > 0
+      ? Math.floor(raw.height)
+      : undefined;
+  return {
+    id,
+    name,
+    mimeType,
+    size,
+    takenAt,
+    albumId,
+    ...(width != null ? { width } : {}),
+    ...(height != null ? { height } : {}),
+  };
+}
+
+export function sanitizePhotoListRequest(input: {
+  requestId?: unknown;
+  albumId?: unknown;
+  offset?: unknown;
+  limit?: unknown;
+  sinceMs?: unknown;
+}): PhotoListRequestPayload | null {
+  const requestId = clipPhotoField(input.requestId, MAX_PHOTO_REQUEST_ID_CHARS);
+  if (!requestId) return null;
+  const albumId = sanitizePhotoId(input.albumId);
+  const offset =
+    typeof input.offset === "number" && Number.isFinite(input.offset)
+      ? Math.max(0, Math.floor(input.offset))
+      : 0;
+  const limitRaw =
+    typeof input.limit === "number" && Number.isFinite(input.limit)
+      ? Math.floor(input.limit)
+      : MAX_PHOTO_LIST_PAGE;
+  const limit = Math.min(MAX_PHOTO_LIST_PAGE, Math.max(1, limitRaw));
+  const sinceMs =
+    typeof input.sinceMs === "number" &&
+    Number.isFinite(input.sinceMs) &&
+    input.sinceMs > 0
+      ? Math.floor(input.sinceMs)
+      : undefined;
+  return {
+    type: "photo_list_request",
+    requestId,
+    offset,
+    limit,
+    ...(albumId ? { albumId } : {}),
+    ...(sinceMs != null ? { sinceMs } : {}),
+  };
+}
+
+export function sanitizePhotoList(input: {
+  requestId?: unknown;
+  albums?: unknown;
+  photos?: unknown;
+  total?: unknown;
+  denied?: unknown;
+  partial?: unknown;
+  error?: unknown;
+}): PhotoListPayload | null {
+  const requestId = clipPhotoField(input.requestId, MAX_PHOTO_REQUEST_ID_CHARS);
+  if (!requestId) return null;
+  const albums: PhotoAlbumRef[] = [];
+  if (Array.isArray(input.albums)) {
+    for (const row of input.albums) {
+      const album = sanitizePhotoAlbum(row);
+      if (!album) continue;
+      albums.push(album);
+      if (albums.length >= MAX_PHOTO_ALBUMS) break;
+    }
+  }
+  const photos: PhotoItemRef[] = [];
+  if (Array.isArray(input.photos)) {
+    for (const row of input.photos) {
+      const photo = sanitizePhotoItem(row);
+      if (!photo) continue;
+      photos.push(photo);
+      if (photos.length >= MAX_PHOTO_LIST_PAGE) break;
+    }
+  }
+  const total =
+    typeof input.total === "number" && Number.isFinite(input.total)
+      ? Math.max(0, Math.floor(input.total))
+      : photos.length;
+  const error = clipPhotoField(input.error, 160);
+  return {
+    type: "photo_list",
+    requestId,
+    albums,
+    photos,
+    total,
+    ...(input.denied === true ? { denied: true } : {}),
+    ...(input.partial === true ? { partial: true } : {}),
+    ...(error ? { error } : {}),
+  };
+}
+
+export function sanitizePhotoFetch(input: {
+  requestId?: unknown;
+  photoId?: unknown;
+  kind?: unknown;
+}): PhotoFetchPayload | null {
+  const requestId = clipPhotoField(input.requestId, MAX_PHOTO_REQUEST_ID_CHARS);
+  const photoId = sanitizePhotoId(input.photoId);
+  if (!requestId || !photoId || !isPhotoFetchKind(input.kind)) return null;
+  return {
+    type: "photo_fetch",
+    requestId,
+    photoId,
+    kind: input.kind,
+  };
+}
+
+export function sanitizePhotoStatus(input: {
+  enabled?: unknown;
+  backupEnabled?: unknown;
+  denied?: unknown;
+  partial?: unknown;
+  newestTakenAt?: unknown;
+  ts?: unknown;
+}): PhotoStatusPayload | null {
+  if (typeof input.ts !== "number" || !Number.isFinite(input.ts)) return null;
+  if (typeof input.enabled !== "boolean") return null;
+  const newestTakenAt =
+    typeof input.newestTakenAt === "number" &&
+    Number.isFinite(input.newestTakenAt) &&
+    input.newestTakenAt > 0
+      ? Math.floor(input.newestTakenAt)
+      : undefined;
+  return {
+    type: "photo_status",
+    enabled: input.enabled,
+    backupEnabled: input.backupEnabled === true,
+    denied: input.denied === true,
+    partial: input.partial === true,
+    ts: input.ts,
+    ...(newestTakenAt != null ? { newestTakenAt } : {}),
+  };
+}
+
+/** `YYYY/MM/safe-name` under the PC backup folder. Never walks upward. */
+export function photoBackupRelativePath(takenAt: number, name: string): string {
+  const date = takenAt > 0 ? new Date(takenAt) : null;
+  const year =
+    date && Number.isFinite(date.getTime())
+      ? String(date.getFullYear())
+      : "unknown";
+  const month =
+    date && Number.isFinite(date.getTime())
+      ? String(date.getMonth() + 1).padStart(2, "0")
+      : "unknown";
+  const base = clipPhotoField(name, MAX_PHOTO_NAME_CHARS)
+    .replace(/[\\/]+/g, "_")
+    .replace(/^\.+/, "")
+    .slice(0, MAX_PHOTO_NAME_CHARS);
+  const safe = base || "photo.jpg";
+  return `${year}/${month}/${safe}`;
+}
+
 export type MessagePayload =
   | ShareUrlPayload
   | ClipboardUpdatePayload
@@ -863,7 +1195,11 @@ export type MessagePayload =
   | MediaStatePayload
   | MediaControlPayload
   | PhoneControlPayload
-  | PhoneQuickStatePayload;
+  | PhoneQuickStatePayload
+  | PhotoListRequestPayload
+  | PhotoListPayload
+  | PhotoFetchPayload
+  | PhotoStatusPayload;
 
 /** Cleartext body sealed inside the encrypted frame. */
 export type MessageBody = {
