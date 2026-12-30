@@ -32,6 +32,11 @@ import {
   decryptFrame,
   DEVICE_STATUS_MIN_INTERVAL_MS,
   deviceStatusBody,
+  isMediaControlAction,
+  mediaStateBody,
+  sanitizeMediaState,
+  type MediaControlAction,
+  type MediaStateFields,
   encryptFrame,
   fileAbortBody,
   fileChunkBody,
@@ -77,6 +82,8 @@ const PING_INTERVAL_MS = 15_000;
 const PEER_SILENCE_MS = 75_000;
 /** While on relay at home, probe LAN about once a minute. */
 const LAN_PROBE_MS = 60_000;
+/** Refresh unchanged now-playing so receivers do not drop a live session. */
+const MEDIA_STATE_HEARTBEAT_MS = 30_000;
 
 export type ConnPath = "lan" | "relay";
 
@@ -100,6 +107,9 @@ type PeerConn = {
   sawPong: boolean;
   /** Last outbound device_status for rate limiting. */
   lastDeviceStatusAt: number;
+  /** Last outbound media_state for rate limiting. */
+  lastMediaStateAt: number;
+  lastMediaStateKey: string;
 };
 
 export type RemoteCommandRequest = {
@@ -146,6 +156,7 @@ export type SessionHandlers = {
   onKeyboardKey?: (key: KeyboardKeyId) => void | Promise<void>;
   onFindPhone?: (durationMs: number) => void | Promise<void>;
   onSpeakText?: (text: string) => void | Promise<void>;
+  onMediaControl?: (action: MediaControlAction) => void | Promise<void>;
   onNotificationReply?: (
     reply: {
       notificationKey: string;
@@ -238,6 +249,7 @@ export class MobileSession {
     charging: boolean;
     ts: number;
   } | null = null;
+  private pendingMediaState: MediaStateFields | null = null;
 
   constructor(stored: StoredDeviceKeys, handlers: SessionHandlers) {
     this.local = toDeviceKeys(stored);
@@ -279,6 +291,8 @@ export class MobileSession {
           lanProbeTimer: null,
           sawPong: false,
           lastDeviceStatusAt: 0,
+          lastMediaStateAt: 0,
+          lastMediaStateKey: "",
         });
       }
     }
@@ -330,6 +344,8 @@ export class MobileSession {
     this.clearConnTimers(conn);
     conn.sawPong = false;
     conn.lastDeviceStatusAt = 0;
+    conn.lastMediaStateAt = 0;
+    conn.lastMediaStateKey = "";
     if (conn.ws) {
       conn.ws.onclose = null;
       conn.ws.onerror = null;
@@ -376,6 +392,8 @@ export class MobileSession {
       lanProbeTimer: null,
       sawPong: false,
       lastDeviceStatusAt: 0,
+      lastMediaStateAt: 0,
+      lastMediaStateKey: "",
     });
     this.setActivePeer(peer.deviceId);
   }
@@ -521,6 +539,8 @@ export class MobileSession {
     conn.ready = false;
     conn.sawPong = false;
     conn.lastDeviceStatusAt = 0;
+    conn.lastMediaStateAt = 0;
+    conn.lastMediaStateKey = "";
     if (conn.dialTimer) clearTimeout(conn.dialTimer);
     conn.dialTimer = setTimeout(() => {
       conn.dialTimer = null;
@@ -602,6 +622,8 @@ export class MobileSession {
       conn.ready = false;
       conn.sawPong = false;
       conn.lastDeviceStatusAt = 0;
+      conn.lastMediaStateAt = 0;
+      conn.lastMediaStateKey = "";
       this.handlers.onStatus(`disconnected · ${conn.peer.name}`);
       // LAN died: fail over to relay quickly. Keep reconnectAttempts so a
       // both-down cycle still climbs to the 60s cap (reset only on open).
@@ -884,7 +906,10 @@ export class MobileSession {
           this.armSilenceTimer(conn);
           // First pong proves the peer is live — flush battery without waiting
           // for the next reporter tick (still rate-limited per peer).
-          if (first) this.flushDeviceStatus();
+          if (first) {
+            this.flushDeviceStatus();
+            this.flushMediaState();
+          }
         }
         break;
       }
@@ -1077,6 +1102,18 @@ export class MobileSession {
         await this.handlers.onSpeakText?.(payload.text);
         break;
       }
+      case "media_control": {
+        if (!isMediaControlAction(payload.action)) {
+          this.handlers.onLog("drop: invalid media_control");
+          break;
+        }
+        await this.handlers.onMediaControl?.(payload.action);
+        break;
+      }
+      case "media_state":
+        // Phone is the publisher; inbound now-playing from another phone is ignored.
+        this.handlers.onLog("recv media_state");
+        break;
       case "notification_reply": {
         const notificationKey =
           typeof payload.notificationKey === "string"
@@ -1203,6 +1240,56 @@ export class MobileSession {
       if (!body) continue;
       if (this.sendFrameTo(deviceId, body)) {
         conn.lastDeviceStatusAt = now;
+        sent += 1;
+      }
+    }
+    return sent;
+  }
+
+  /**
+   * Cache now-playing metadata and push it to every peer that recently
+   * answered a ping. Changed keys go out immediately; unchanged keys
+   * refresh on a 30 s heartbeat.
+   */
+  setMediaState(state: {
+    title?: unknown;
+    artist?: unknown;
+    album?: unknown;
+    playback?: unknown;
+    packageName?: unknown;
+    volumePercent?: unknown;
+    ts: number;
+  }): number {
+    const clean = sanitizeMediaState(state);
+    if (!clean) return 0;
+    this.pendingMediaState = clean;
+    return this.flushMediaState();
+  }
+
+  flushMediaState(): number {
+    const reading = this.pendingMediaState;
+    if (!reading) return 0;
+    const now = Date.now();
+    const key = `${reading.title}|${reading.artist}|${reading.playback}|${reading.volumePercent ?? ""}`;
+    let sent = 0;
+    for (const [deviceId, conn] of this.conns) {
+      if (!conn.sawPong) continue;
+      if (!conn.ready || !conn.ws || conn.ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      const changed = conn.lastMediaStateKey !== key;
+      if (
+        !changed &&
+        conn.lastMediaStateAt > 0 &&
+        now - conn.lastMediaStateAt < MEDIA_STATE_HEARTBEAT_MS
+      ) {
+        continue;
+      }
+      const body = mediaStateBody(this.local.deviceId, reading, deviceId);
+      if (!body) continue;
+      if (this.sendFrameTo(deviceId, body)) {
+        conn.lastMediaStateAt = now;
+        conn.lastMediaStateKey = key;
         sent += 1;
       }
     }

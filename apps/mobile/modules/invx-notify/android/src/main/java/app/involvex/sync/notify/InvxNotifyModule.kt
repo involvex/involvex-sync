@@ -11,16 +11,20 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class InvxNotifyModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("InvxNotify")
-    Events("onNotification")
+    Events("onNotification", "onMediaState")
 
     OnCreate {
       InvxNotifyBridge.onNotification = { payload ->
         sendEvent("onNotification", payload)
       }
+      InvxNotifyBridge.onMediaState = { payload ->
+        sendEvent("onMediaState", payload)
+      }
     }
 
     OnDestroy {
       InvxNotifyBridge.onNotification = null
+      InvxNotifyBridge.onMediaState = null
     }
 
     AsyncFunction("isMirrorEnabled") {
@@ -55,6 +59,45 @@ class InvxNotifyModule : Module() {
       intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       context.startActivity(intent)
       true
+    }
+
+    AsyncFunction("isMediaEnabled") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      InvxNotifyBridge.isMediaEnabled(context)
+    }
+
+    AsyncFunction("setMediaEnabled") { enabled: Boolean ->
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      InvxNotifyBridge.setMediaEnabled(context, enabled)
+      true
+    }
+
+    AsyncFunction("getMediaState") {
+      val listener = InvxNotifyBridge.listener
+        ?: return@AsyncFunction mapOf(
+          "title" to "",
+          "artist" to "",
+          "album" to "",
+          "playback" to "none",
+          "packageName" to "",
+          "ts" to System.currentTimeMillis(),
+        )
+      listener.currentMediaState()
+    }
+
+    AsyncFunction("controlMedia") { action: String ->
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      if (!InvxNotifyBridge.isMediaEnabled(context)) {
+        return@AsyncFunction mapOf("ok" to false, "error" to "media control disabled")
+      }
+      val listener = InvxNotifyBridge.listener
+        ?: return@AsyncFunction mapOf("ok" to false, "error" to "listener not connected")
+      val (ok, error) = listener.applyMediaControl(action)
+      if (ok) {
+        mapOf("ok" to true)
+      } else {
+        mapOf("ok" to false, "error" to error)
+      }
     }
 
     AsyncFunction("replyToNotification") { notificationKey: String, text: String ->

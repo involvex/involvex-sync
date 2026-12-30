@@ -47,7 +47,9 @@ export type MessageType =
   | "vault_key_share"
   | "clipboard_history_upsert"
   | "clipboard_history_delete"
-  | "device_status";
+  | "device_status"
+  | "media_state"
+  | "media_control";
 
 /** Max decoded file size for legacy single-shot base64 transfer (2 MiB). */
 export const MAX_FILE_TRANSFER_BYTES = 2 * 1024 * 1024;
@@ -421,6 +423,143 @@ export function isFreshDeviceStatus(
   return age <= DEVICE_STATUS_MAX_AGE_MS && age >= -60_000;
 }
 
+/** Max characters for media title / artist / album on the wire. */
+export const MAX_MEDIA_FIELD_CHARS = 200;
+
+/** Max characters for a media-session package name. */
+export const MAX_MEDIA_PACKAGE_CHARS = 128;
+
+/** Soft floor between outbound `media_state` frames per peer. */
+export const MEDIA_STATE_MIN_INTERVAL_MS = 1_000;
+
+/** Drop queued/stale `media_state` older than this on receive. */
+export const MEDIA_STATE_MAX_AGE_MS = 120_000;
+
+export const MEDIA_PLAYBACK_STATES = [
+  "playing",
+  "paused",
+  "stopped",
+  "none",
+] as const;
+
+export type MediaPlaybackState = (typeof MEDIA_PLAYBACK_STATES)[number];
+
+export const MEDIA_CONTROL_ACTIONS = [
+  "play",
+  "pause",
+  "play_pause",
+  "next",
+  "prev",
+  "volume_up",
+  "volume_down",
+] as const;
+
+export type MediaControlAction = (typeof MEDIA_CONTROL_ACTIONS)[number];
+
+/**
+ * Phone → desktop now-playing metadata. Text-only, relay-queue friendly.
+ * Artwork bytes are omitted so frames stay under the offline mailbox cap.
+ */
+export type MediaStatePayload = {
+  type: "media_state";
+  title: string;
+  artist: string;
+  album: string;
+  playback: MediaPlaybackState;
+  packageName?: string;
+  /** Media stream volume 0–100 when known. */
+  volumePercent?: number;
+  /** Sender wall clock (ms); receiver drops stale samples. */
+  ts: number;
+};
+
+/** PC → phone: transport / volume command for the active media session. */
+export type MediaControlPayload = {
+  type: "media_control";
+  action: MediaControlAction;
+};
+
+export function isMediaPlaybackState(
+  value: unknown,
+): value is MediaPlaybackState {
+  return (
+    typeof value === "string" &&
+    (MEDIA_PLAYBACK_STATES as readonly string[]).includes(value)
+  );
+}
+
+export function isMediaControlAction(
+  value: unknown,
+): value is MediaControlAction {
+  return (
+    typeof value === "string" &&
+    (MEDIA_CONTROL_ACTIONS as readonly string[]).includes(value)
+  );
+}
+
+export function clipMediaField(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  return value.trim().slice(0, max);
+}
+
+/** Clamp a media volume reading to an integer percent 0–100. */
+export function clampVolumePercent(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+  return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+/** True when `ts` is finite and within {@link MEDIA_STATE_MAX_AGE_MS} of `now`. */
+export function isFreshMediaState(
+  ts: number,
+  now: number = Date.now(),
+): boolean {
+  if (!Number.isFinite(ts)) return false;
+  const age = now - ts;
+  return age <= MEDIA_STATE_MAX_AGE_MS && age >= -60_000;
+}
+
+export type MediaStateFields = {
+  title: string;
+  artist: string;
+  album: string;
+  playback: MediaPlaybackState;
+  packageName?: string;
+  volumePercent?: number;
+  ts: number;
+};
+
+/** Normalize inbound/outbound media metadata. Returns null when `ts` is unusable. */
+export function sanitizeMediaState(input: {
+  title?: unknown;
+  artist?: unknown;
+  album?: unknown;
+  playback?: unknown;
+  packageName?: unknown;
+  volumePercent?: unknown;
+  ts?: unknown;
+}): MediaStateFields | null {
+  if (typeof input.ts !== "number" || !Number.isFinite(input.ts)) return null;
+  const playback = isMediaPlaybackState(input.playback)
+    ? input.playback
+    : "none";
+  const packageName = clipMediaField(
+    input.packageName,
+    MAX_MEDIA_PACKAGE_CHARS,
+  );
+  const volumePercent = clampVolumePercent(input.volumePercent);
+  return {
+    title: clipMediaField(input.title, MAX_MEDIA_FIELD_CHARS),
+    artist: clipMediaField(input.artist, MAX_MEDIA_FIELD_CHARS),
+    album: clipMediaField(input.album, MAX_MEDIA_FIELD_CHARS),
+    playback,
+    ts: input.ts,
+    ...(packageName ? { packageName } : {}),
+    ...(volumePercent != null ? { volumePercent } : {}),
+  };
+}
+
 export type MessagePayload =
   | ShareUrlPayload
   | ClipboardUpdatePayload
@@ -452,7 +591,9 @@ export type MessagePayload =
   | VaultKeySharePayload
   | ClipboardHistoryUpsertPayload
   | ClipboardHistoryDeletePayload
-  | DeviceStatusPayload;
+  | DeviceStatusPayload
+  | MediaStatePayload
+  | MediaControlPayload;
 
 /** Cleartext body sealed inside the encrypted frame. */
 export type MessageBody = {

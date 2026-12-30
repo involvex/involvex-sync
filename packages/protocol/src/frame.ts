@@ -33,6 +33,8 @@ import {
   MAX_SPEAK_TEXT_CHARS,
   PROTOCOL_VERSION,
   clampBatteryPercent,
+  isMediaControlAction,
+  sanitizeMediaState,
 } from "./types";
 import { normalizeRelativePath } from "./relativePath";
 import { parseAllowedUrl } from "./url";
@@ -629,4 +631,31 @@ export function deviceStatusBody(
     },
     to,
   );
+}
+
+export function mediaStateBody(
+  from: string,
+  state: {
+    title?: unknown;
+    artist?: unknown;
+    album?: unknown;
+    playback?: unknown;
+    packageName?: unknown;
+    volumePercent?: unknown;
+    ts: number;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeMediaState(state);
+  if (!clean) return null;
+  return createMessageBody(from, { type: "media_state", ...clean }, to);
+}
+
+export function mediaControlBody(
+  from: string,
+  action: unknown,
+  to?: string,
+): MessageBody | null {
+  if (!isMediaControlAction(action)) return null;
+  return createMessageBody(from, { type: "media_control", action }, to);
 }

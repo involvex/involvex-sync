@@ -120,6 +120,16 @@ function harness(
       deviceId: string,
       status: { batteryPercent: number; charging: boolean; ts: number },
     ) => void;
+    onMediaState: (
+      deviceId: string,
+      state: {
+        title: string;
+        artist: string;
+        album: string;
+        playback: string;
+        ts: number;
+      },
+    ) => void;
     onNotificationMirror: (
       note: {
         title: string;
@@ -145,6 +155,7 @@ function harness(
     ...(extras?.onDeviceStatus
       ? { onDeviceStatus: extras.onDeviceStatus }
       : {}),
+    ...(extras?.onMediaState ? { onMediaState: extras.onMediaState } : {}),
     ...(extras?.onNotificationMirror
       ? { onNotificationMirror: extras.onNotificationMirror }
       : {}),
@@ -284,6 +295,68 @@ describe("SyncSession peer routing", () => {
       4,
     );
     expect(session.deviceStatusFor(a.deviceId)?.batteryPercent).toBe(64);
+    expect(readings).toHaveLength(1);
+  });
+
+  test("stores fresh media_state and drops stale", async () => {
+    const readings: Array<{ deviceId: string; title: string }> = [];
+    const { session, desk } = harness({
+      onMediaState: (deviceId, state) => {
+        readings.push({ deviceId, title: state.title });
+      },
+    });
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone")]);
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "media-1",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "media_state" as const,
+              title: "Track",
+              artist: "Band",
+              album: "LP",
+              playback: "playing" as const,
+              ts: Date.now(),
+            },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(session.mediaStateFor(a.deviceId)?.title).toBe("Track");
+    expect(readings).toEqual([{ deviceId: a.deviceId, title: "Track" }]);
+
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "media-stale",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "media_state" as const,
+              title: "Old",
+              artist: "",
+              album: "",
+              playback: "paused" as const,
+              ts: Date.now() - 180_000,
+            },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(session.mediaStateFor(a.deviceId)?.title).toBe("Track");
     expect(readings).toHaveLength(1);
   });
 

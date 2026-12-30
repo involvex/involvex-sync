@@ -5,10 +5,12 @@ import {
   buildPairingPayload,
   deviceFingerprint,
   fromBase64,
+  isMediaControlAction,
   pairingQrText,
   pairingSas,
   parseAllowedUrl,
   parsePairingQr,
+  type MediaControlAction,
   type PairRequestPayload,
   type SecretKind,
 } from "@involvex/protocol";
@@ -374,6 +376,14 @@ export default function App() {
   } | null>(null);
   /** Bumps when any peer's battery reading changes so the snapshot effect re-runs. */
   const [deviceStatusEpoch, setDeviceStatusEpoch] = useState(0);
+  const [activeMedia, setActiveMedia] = useState<{
+    title: string;
+    artist: string;
+    album: string;
+    playback: string;
+    volumePercent?: number;
+  } | null>(null);
+  const [mediaEpoch, setMediaEpoch] = useState(0);
   const [relayEnabled, setRelayEnabled] = useState(
     () => loadSettings().relayEnabled,
   );
@@ -899,6 +909,19 @@ export default function App() {
           });
         }
       },
+      onMediaState: (deviceId, state) => {
+        if (!settingsRef.current.showPhoneMedia) return;
+        setMediaEpoch((n) => n + 1);
+        if (sessionRef.current?.activeDeviceId === deviceId) {
+          setActiveMedia({
+            title: state.title,
+            artist: state.artist,
+            album: state.album,
+            playback: state.playback,
+            volumePercent: state.volumePercent,
+          });
+        }
+      },
       onNotificationMirror: async (note, from) => {
         if (!settingsRef.current.showPhoneNotifications) {
           log(`notif (ignored): ${note.title}`);
@@ -1129,11 +1152,26 @@ export default function App() {
             }
           : null,
       );
+      const media = settingsRef.current.showPhoneMedia
+        ? session.mediaStateFor(activePeerId)
+        : undefined;
+      setActiveMedia(
+        media
+          ? {
+              title: media.title,
+              artist: media.artist,
+              album: media.album,
+              playback: media.playback,
+              volumePercent: media.volumePercent,
+            }
+          : null,
+      );
     } else {
       setActiveRttMs(null);
       setActiveBattery(null);
+      setActiveMedia(null);
     }
-  }, [session, peers, activePeerId, deviceStatusEpoch]);
+  }, [session, peers, activePeerId, deviceStatusEpoch, mediaEpoch]);
 
   useEffect(() => {
     if (!session) return;
@@ -1290,7 +1328,10 @@ export default function App() {
   const canSend = live || relayEnabled;
 
   useEffect(() => {
-    if (!peerReachable) setActiveBattery(null);
+    if (!peerReachable) {
+      setActiveBattery(null);
+      setActiveMedia(null);
+    }
   }, [peerReachable]);
 
   useEffect(() => {
@@ -1425,6 +1466,23 @@ export default function App() {
             ?.sendFindPhone()
             .then(() => log("isync find phone"))
             .catch((err) => log(`isync find failed: ${String(err)}`));
+        }),
+      );
+      unsubs.push(
+        await listen<string>("isync-media", (e) => {
+          const action = (e.payload || "").trim();
+          if (!settingsRef.current.showPhoneMedia) {
+            log("isync media ignored: show phone media off");
+            return;
+          }
+          if (!isMediaControlAction(action)) {
+            log(`isync media ignored: bad action ${action}`);
+            return;
+          }
+          void sessionRef.current
+            ?.sendMediaControl(action)
+            .then(() => log(`isync media ${action}`))
+            .catch((err) => log(`isync media failed: ${String(err)}`));
         }),
       );
       unsubs.push(
@@ -1686,6 +1744,19 @@ export default function App() {
         text: e.text,
         updatedAt: e.updatedAt,
       })),
+      media: (() => {
+        if (!settings.showPhoneMedia || !activePeerId) return null;
+        const reading = s?.mediaStateFor(activePeerId);
+        if (!reading) return null;
+        return {
+          title: reading.title,
+          artist: reading.artist,
+          album: reading.album,
+          playback: reading.playback,
+          volumePercent: reading.volumePercent ?? null,
+          ts: reading.ts,
+        };
+      })(),
     };
     // Prefer the live active RTT so isync status does not lag the badge.
     if (activePeerId && activeRttMs != null) {
@@ -1721,6 +1792,8 @@ export default function App() {
     activeRttMs,
     activeBattery,
     deviceStatusEpoch,
+    mediaEpoch,
+    settings.showPhoneMedia,
     notes,
     history,
     live,
@@ -2847,6 +2920,24 @@ export default function App() {
     } catch (e) {
       log(`find phone: ${String(e)}`);
       toast("Find phone failed", "err");
+    }
+  }
+
+  async function onMediaControl(action: MediaControlAction): Promise<void> {
+    if (!settings.showPhoneMedia) {
+      toast("Turn on Show phone media in Settings", "err");
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    try {
+      await session.sendMediaControl(action);
+      log(`media ${action} → phone`);
+    } catch (e) {
+      log(`media: ${String(e)}`);
+      toast("Media control failed", "err");
     }
   }
 
@@ -4104,6 +4195,75 @@ export default function App() {
                       );
                     })}
                   </ul>
+                )}
+              </article>
+
+              <article className="card">
+                <div className="card-header">
+                  <h2>Phone media</h2>
+                </div>
+                {!settings.showPhoneMedia ? (
+                  <p className="hint">
+                    Turn on Show phone media in Settings to see now playing and
+                    send play / pause / skip.
+                  </p>
+                ) : !activeMedia || activeMedia.playback === "none" ? (
+                  <p className="hint">No active media session on the phone.</p>
+                ) : (
+                  <>
+                    <p>
+                      <strong>{activeMedia.title || "Unknown title"}</strong>
+                      {activeMedia.artist ? ` · ${activeMedia.artist}` : ""}
+                    </p>
+                    <p className="hint">
+                      {activeMedia.playback}
+                      {activeMedia.album ? ` · ${activeMedia.album}` : ""}
+                      {activeMedia.volumePercent != null
+                        ? ` · vol ${activeMedia.volumePercent}%`
+                        : ""}
+                    </p>
+                    <div className="row">
+                      <button
+                        type="button"
+                        className="ghost"
+                        disabled={!live && !relayEnabled}
+                        onClick={() => void onMediaControl("prev")}
+                      >
+                        Prev
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!live && !relayEnabled}
+                        onClick={() => void onMediaControl("play_pause")}
+                      >
+                        {activeMedia.playback === "playing" ? "Pause" : "Play"}
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost"
+                        disabled={!live && !relayEnabled}
+                        onClick={() => void onMediaControl("next")}
+                      >
+                        Next
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost"
+                        disabled={!live && !relayEnabled}
+                        onClick={() => void onMediaControl("volume_down")}
+                      >
+                        Vol −
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost"
+                        disabled={!live && !relayEnabled}
+                        onClick={() => void onMediaControl("volume_up")}
+                      >
+                        Vol +
+                      </button>
+                    </div>
+                  </>
                 )}
               </article>
 
@@ -5641,6 +5801,21 @@ export default function App() {
                       next.showPhoneNotifications
                         ? "phone notifications on"
                         : "phone notifications off",
+                    );
+                  }}
+                />
+                <ToggleSwitch
+                  checked={settings.showPhoneMedia}
+                  label="Show phone media"
+                  description="Show now playing from the phone and send play, pause, skip, and volume"
+                  onChange={(val) => {
+                    const next = saveSettings({ showPhoneMedia: val });
+                    setSettings(next);
+                    if (!next.showPhoneMedia) setActiveMedia(null);
+                    log(
+                      next.showPhoneMedia
+                        ? "phone media on"
+                        : "phone media off",
                     );
                   }}
                 />

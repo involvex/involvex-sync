@@ -75,10 +75,14 @@ import {
   type DiscoveredService,
 } from "../modules/invx-mdns/src";
 import {
+  addMediaStateListener,
   addNotificationMirrorListener,
+  controlPhoneMedia,
+  getPhoneMediaState,
   isNotifyListenerGranted,
   isNotifyMirrorEnabled,
   replyToMirroredNotification,
+  setMediaControlEnabled,
 } from "../modules/invx-notify/src";
 import {
   addShareFilesListener,
@@ -573,6 +577,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setHistory(await loadClipboardHistory());
       setMirrorNotifs(await isNotifyMirrorEnabled());
       setListenerGranted(await isNotifyListenerGranted());
+      if (settings.mediaControlEnabled) {
+        await setMediaControlEnabled(true);
+      }
       setImeReceive(await isImeReceiveEnabled());
       setImeActive(await isImeActive());
       setA11yReceive(await isA11yReceiveEnabled());
@@ -635,6 +642,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
     return () => sub.remove();
   }, [log]);
+
+  useEffect(() => {
+    const sub = addMediaStateListener((state) => {
+      const s = sessionRef.current;
+      if (!s?.isOpen) return;
+      if (!appSettingsRef.current.mediaControlEnabled) return;
+      s.setMediaState({
+        title: state.title,
+        artist: state.artist,
+        album: state.album,
+        playback: state.playback,
+        packageName: state.packageName,
+        volumePercent: state.volumePercent,
+        ts: state.ts || Date.now(),
+      });
+    });
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     const sub = addImeActiveListener((active) => {
@@ -958,6 +983,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
         log(`speak ${text.trim().length} chars`);
       },
+      onMediaControl: async (action) => {
+        if (!appSettingsRef.current.mediaControlEnabled) {
+          log("media control denied");
+          return;
+        }
+        const result = await controlPhoneMedia(action);
+        log(
+          result.ok
+            ? `media ${action}`
+            : `media ${action} failed: ${result.error ?? "unknown"}`,
+        );
+      },
       onNotificationReply: async (reply) => {
         if (!(await isNotifyMirrorEnabled())) {
           log("notif reply denied");
@@ -1124,6 +1161,36 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
     return () => reporter.stop();
   }, [session]);
+
+  // Phone → desktop now-playing. Native events are primary; this pull covers
+  // missed first events and the 30 s freshness heartbeat.
+  useEffect(() => {
+    if (!session || !appSettings.mediaControlEnabled) return;
+    let cancelled = false;
+    const push = async () => {
+      const state = await getPhoneMediaState();
+      if (cancelled || !state) return;
+      if (!session.isOpen) return;
+      if (!appSettingsRef.current.mediaControlEnabled) return;
+      session.setMediaState({
+        title: state.title,
+        artist: state.artist,
+        album: state.album,
+        playback: state.playback,
+        packageName: state.packageName,
+        volumePercent: state.volumePercent,
+        ts: state.ts || Date.now(),
+      });
+    };
+    void push();
+    const id = setInterval(() => {
+      void push();
+    }, 30_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [session, appSettings.mediaControlEnabled]);
 
   /**
    * Replay the full notes/secrets/vault snapshot to one host that just

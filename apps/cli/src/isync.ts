@@ -8,6 +8,7 @@
 
 import { parseAllowedUrl } from "@involvex/protocol";
 import { TOP_LEVEL_COMMANDS } from "./commandTree";
+import { completionScript, parseCompletionShell } from "./completions";
 
 const CONTROL = "http://127.0.0.1:17392";
 
@@ -54,7 +55,7 @@ Usage:
 
 Global flags:
   --json                       Machine-readable JSON for status / peers /
-                               notes list / clipboard history
+                               notes list / clipboard history / media
 
 Commands:
   isync status                 Desktop + peer status
@@ -75,14 +76,19 @@ Commands:
   isync share <url>            Send a link to the phone
   isync find                   Ring the phone
   isync speak [text]           Speak text on the phone (stdin if no text)
+  isync media                  Show phone now playing
+  isync media play|pause|next|prev|play_pause|volume_up|volume_down
   isync keyboard type [text]   Type text on the phone (IME or a11y)
   isync keyboard key <id>      Send a key (enter, backspace, tab, …)
   isync screenshot             ADB screencap → PC clipboard
   isync mirror start|stop      Start/stop local scrcpy mirror
   isync escrcpy open           Open Escrcpy GUI for the selected device
+  isync completions powershell|pwsh|bash|zsh
+                               Print a shell completion script
 
-Requires the desktop app running for share / push / find / speak / keyboard / screenshot /
+Requires the desktop app running for share / push / find / speak / media / keyboard / screenshot /
 mirror / escrcpy / peers / notes / file / remote / status.
+completions prints a script and does not need the desktop app.
 `);
   process.exit(exitCode);
 }
@@ -233,6 +239,16 @@ async function main(): Promise<void> {
     usage();
   }
 
+  if (cmd === "completions") {
+    const shell = parseCompletionShell(sub);
+    if (!shell) {
+      console.error("usage: isync completions powershell|pwsh|bash|zsh");
+      process.exit(1);
+    }
+    process.stdout.write(completionScript(shell));
+    return;
+  }
+
   if (cmd === "status") {
     const st = await requireDesktop();
     if (json) {
@@ -283,6 +299,48 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     console.log("find phone sent");
+    return;
+  }
+
+  if (cmd === "media") {
+    await requireDesktop();
+    const action = (sub ?? "").trim().toLowerCase();
+    if (!action) {
+      const { status, text } = await control("GET", "/v1/media");
+      if (status >= 400) {
+        console.error(text);
+        process.exit(1);
+      }
+      if (json) {
+        console.log(text);
+        return;
+      }
+      try {
+        const media = JSON.parse(text) as {
+          title?: string;
+          artist?: string;
+          playback?: string;
+        } | null;
+        if (!media) {
+          console.log("no phone media");
+          return;
+        }
+        const title = media.title?.trim() || "Unknown title";
+        const artist = media.artist?.trim();
+        console.log(
+          `${media.playback ?? "none"} · ${title}${artist ? ` · ${artist}` : ""}`,
+        );
+      } catch {
+        console.log(text);
+      }
+      return;
+    }
+    const { status, text } = await control("POST", "/v1/media", action);
+    if (status >= 400) {
+      console.error(text);
+      process.exit(1);
+    }
+    console.log(`media ${action} sent`);
     return;
   }
 

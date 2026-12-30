@@ -18,6 +18,7 @@ import {
 import {
   isNotifyListenerGranted,
   openNotifyListenerSettings,
+  setMediaControlEnabled,
   setNotifyMirrorEnabled,
 } from "../../modules/invx-notify/src";
 import {
@@ -299,6 +300,35 @@ export function SettingsScreen({ onBack }: Props) {
                 : "Open Notification access"}
             </Text>
           </Pressable>
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Media session control</Text>
+              <Text style={styles.mono}>
+                Share now playing with the PC and accept play / pause / skip
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.mediaControlEnabled}
+              accessibilityLabel="Media session control"
+              onValueChange={(next) => {
+                void (async () => {
+                  if (next && !(await isNotifyListenerGranted())) {
+                    log("enable Notification access for media control");
+                    await openNotifyListenerSettings();
+                    setListenerGranted(await isNotifyListenerGranted());
+                    return;
+                  }
+                  await setMediaControlEnabled(next);
+                  const saved = await saveAppSettings({
+                    mediaControlEnabled: next,
+                  });
+                  setAppSettings(saved);
+                  log(next ? "media control on" : "media control off");
+                })();
+              }}
+            />
+          </View>
 
           <View style={styles.divider} />
 

@@ -81,23 +81,30 @@ bun run isync -- clipboard resend <id>   # resend one history row
 bun run isync -- share https://example.com
 bun run isync -- find
 bun run isync -- speak "hello from PC"
+bun run isync -- media
+bun run isync -- media play_pause
 bun run isync -- show
 bun run isync -- keyboard type "hello"
 bun run isync -- keyboard key enter
+bun run isync -- completions powershell
 ```
 
-**Shell completions** (regenerate from the command tree with
+**Shell completions** (print from the CLI; checked-in copies are regenerated with
 `bun run scripts/generate-isync-completions.ts`):
+
+```powershell
+# PowerShell (current session)
+isync completions powershell | Out-String | Invoke-Expression
+# Persist for later sessions
+isync completions powershell | Add-Content $PROFILE
+```
 
 ```bash
 # Bash
-source scripts/completions/isync.bash
+source <(isync completions bash)
 
 # Zsh
-fpath+=("$PWD/scripts/completions"); autoload -Uz compinit; compinit
-
-# PowerShell (current session)
-. .\scripts\completions\isync.ps1
+source <(isync completions zsh)
 ```
 
 Desktop **Screenshot** (Send / Commands): `adb exec-out screencap -p` → PC
@@ -183,7 +190,7 @@ Release APK: `apps/mobile/android/app/build/outputs/apk/release/app-release.apk`
 2. After accept, status should read **Paired and connected**. Or paste desktop JSON under Advanced and tap **Connect**.
 3. Share a link via Android Share → involvex Sync — the PC browser opens. Send / Find / Files / Sync Keyboard need a live WebSocket (status strip: Live).
 4. On the phone, **Pick save folder** (Files card) so incoming files land on SD / Downloads via Android SAF — not private app storage. Optional **Folder sync → PC** watches a SAF folder while the app is foreground and Live and pushes new/changed files (including subfolders, depth ≤8) to the PC incoming directory.
-5. Remote commands: phone **Run on PC** (PowerShell, opt-in on desktop); PC **Commands** tab for Termux (opt-in on phone) or local `adb shell`. **Speak on phone** (`isync speak`, Send tab) uses the same remote-command opt-in and needs a native rebuild for `expo-speech`. Notification mirroring is opt-in on both sides; when a mirrored alert has a reply action, desktop **Send → Phone notifications** can send a reply back to the phone. Native rebuild required after pulling `invx-notify` changes.
+5. Remote commands: phone **Run on PC** (PowerShell, opt-in on desktop); PC **Commands** tab for Termux (opt-in on phone) or local `adb shell`. **Speak on phone** (`isync speak`, Send tab) uses the same remote-command opt-in and needs a native rebuild for `expo-speech`. Notification mirroring is opt-in on both sides; when a mirrored alert has a reply action, desktop **Send → Phone notifications** can send a reply back to the phone. Native rebuild required after pulling `invx-notify` changes. Phone **Media session control** plus desktop **Show phone media** shares now playing and play/pause/skip (`isync media`); same Notification access, native rebuild.
 6. Away from home: mode `relay` (Cloudflare) or `myfritz` with your forwarded host — not for first-time LAN pair.
 
 LAN pairing uses cleartext `ws://` (Android `usesCleartextTraffic`). Rebuild the Android
