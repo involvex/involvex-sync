@@ -28,6 +28,30 @@ pub struct ControlSnapshot {
     pub media: Option<ControlMedia>,
     #[serde(default)]
     pub phone_quick_state: Option<ControlPhoneQuickState>,
+    #[serde(default)]
+    pub messages: Vec<ControlMessageThread>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlMessageThread {
+    pub id: String,
+    pub address: String,
+    pub snippet: String,
+    pub date: i64,
+    pub unread: i64,
+    pub kind: String,
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MessageSendBody {
+    address: String,
+    body: String,
+    #[serde(default)]
+    thread_id: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -451,6 +475,55 @@ async fn handle(
                     "application/json",
                     r#"{"ok":false,"error":"body must be JSON {action, percent?}"}"#.into(),
                 ),
+            }
+        }
+        ("GET", "/v1/messages") => {
+            let messages = snap.lock().messages.clone();
+            (
+                200,
+                "application/json",
+                serde_json::to_string(&messages).unwrap_or_else(|_| "[]".into()),
+            )
+        }
+        ("POST", "/v1/messages") => {
+            let trimmed = body.trim();
+            if trimmed.is_empty() {
+                let _ = app.emit("isync-messages", "");
+                (202, "application/json", r#"{"ok":true}"#.into())
+            } else {
+                match serde_json::from_str::<MessageSendBody>(trimmed) {
+                    Ok(parsed) => {
+                        let address = parsed.address.trim().to_string();
+                        let text = parsed.body.trim().to_string();
+                        if address.is_empty() || text.is_empty() {
+                            (
+                                400,
+                                "application/json",
+                                r#"{"ok":false,"error":"address and body required"}"#.into(),
+                            )
+                        } else if text.chars().count() > 500 {
+                            (
+                                400,
+                                "application/json",
+                                r#"{"ok":false,"error":"message body exceeds 500 characters"}"#.into(),
+                            )
+                        } else {
+                            let payload = serde_json::json!({
+                                "address": address,
+                                "body": text,
+                                "threadId": parsed.thread_id,
+                            })
+                            .to_string();
+                            let _ = app.emit("isync-messages", payload);
+                            (202, "application/json", r#"{"ok":true}"#.into())
+                        }
+                    }
+                    Err(_) => (
+                        400,
+                        "application/json",
+                        r#"{"ok":false,"error":"body must be JSON {address, body, threadId?}"}"#.into(),
+                    ),
+                }
             }
         }
         ("GET", "/v1/media") => {

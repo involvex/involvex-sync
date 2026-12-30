@@ -162,6 +162,10 @@ function harness(
       list: { requestId: string; total: number },
       from: string,
     ) => void;
+    onMessageThread: (
+      list: { requestId: string; total: number },
+      from: string,
+    ) => void;
   }>,
 ) {
   const logs: string[] = [];
@@ -187,6 +191,9 @@ function harness(
       ? { onNotificationDismissed: extras.onNotificationDismissed }
       : {}),
     ...(extras?.onPhotoList ? { onPhotoList: extras.onPhotoList } : {}),
+    ...(extras?.onMessageThread
+      ? { onMessageThread: extras.onMessageThread }
+      : {}),
   });
   return { session, logs, clips, desk };
 }
@@ -1631,6 +1638,69 @@ describe("photo list payloads", () => {
       4,
     );
     expect(lists).toEqual([{ requestId: "req-1", total: 1 }]);
+  });
+});
+
+describe("message payloads", () => {
+  test("sends message_thread_request and forwards a sanitized message_thread", async () => {
+    const lists: Array<{ requestId: string; total: number }> = [];
+    const { session, desk } = harness({
+      onMessageThread: (list) => {
+        lists.push({ requestId: list.requestId, total: list.total });
+      },
+    });
+    const phone = generateDeviceKeys();
+    session.setPeers([peer(phone, "Phone")]);
+    session.setActivePeer(phone.deviceId);
+    await identifyOn(session, phone, desk, 4);
+    await session.sendMessageThreadRequest(
+      { requestId: "mt-1", offset: 0, limit: 8 },
+      phone.deviceId,
+    );
+    expect(sent).toHaveLength(1);
+    const outbound = parseFrame(sent[0]?.message ?? "");
+    expect(outbound).not.toBeNull();
+    if (!outbound) return;
+    const openedOut = decryptFrame(outbound, phone, peerKeys(desk));
+    expect(openedOut.ok).toBe(true);
+    if (!openedOut.ok) return;
+    expect(openedOut.body.payload).toMatchObject({
+      type: "message_thread_request",
+      requestId: "mt-1",
+      limit: 8,
+    });
+
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "threads-1",
+            from: phone.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "message_thread",
+              requestId: "mt-1",
+              threads: [
+                {
+                  id: "4",
+                  address: "5550100",
+                  snippet: "hi",
+                  date: 1,
+                  unread: 0,
+                  kind: "sms",
+                },
+              ],
+              total: 1,
+            },
+          },
+          phone,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(lists).toEqual([{ requestId: "mt-1", total: 1 }]);
   });
 });
 

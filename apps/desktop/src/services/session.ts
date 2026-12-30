@@ -18,6 +18,10 @@ import {
   type PhotoFetchKind,
   type PhotoListPayload,
   type PhotoStatusPayload,
+  type MessageIncomingPayload,
+  type MessageSendResultPayload,
+  type MessageStatusPayload,
+  type MessageThreadPayload,
   type FileTransferPurpose,
   type RemoteShell,
   type SecretDeletePayload,
@@ -68,6 +72,13 @@ import {
   photoListRequestBody,
   sanitizePhotoList,
   sanitizePhotoStatus,
+  messageListRequestBody,
+  messageSendBody,
+  messageThreadRequestBody,
+  sanitizeMessageIncoming,
+  sanitizeMessageSendResult,
+  sanitizeMessageStatus,
+  sanitizeMessageThread,
   fromBase64,
   hashBytes,
   keyboardKeyBody,
@@ -172,6 +183,22 @@ export type SessionHandlers = {
   onPhotoList?: (list: PhotoListPayload, from: string) => void | Promise<void>;
   onPhotoStatus?: (
     status: PhotoStatusPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onMessageThread?: (
+    list: MessageThreadPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onMessageIncoming?: (
+    incoming: MessageIncomingPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onMessageStatus?: (
+    status: MessageStatusPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onMessageSendResult?: (
+    result: MessageSendResultPayload,
     from: string,
   ) => void | Promise<void>;
   onNotificationMirror?: (
@@ -1272,6 +1299,47 @@ export class SyncSession {
       case "photo_fetch":
         this.handlers.onLog(`drop: ${payload.type} is phone-only`);
         break;
+      case "message_thread": {
+        const clean = sanitizeMessageThread(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid message_thread");
+          break;
+        }
+        await this.handlers.onMessageThread?.(clean, body.from);
+        break;
+      }
+      case "message_incoming": {
+        const clean = sanitizeMessageIncoming(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid message_incoming");
+          break;
+        }
+        await this.handlers.onMessageIncoming?.(clean, body.from);
+        break;
+      }
+      case "message_status": {
+        const clean = sanitizeMessageStatus(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid message_status");
+          break;
+        }
+        await this.handlers.onMessageStatus?.(clean, body.from);
+        break;
+      }
+      case "message_send_result": {
+        const clean = sanitizeMessageSendResult(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid message_send_result");
+          break;
+        }
+        await this.handlers.onMessageSendResult?.(clean, body.from);
+        break;
+      }
+      case "message_thread_request":
+      case "message_list_request":
+      case "message_send":
+        this.handlers.onLog(`drop: ${payload.type} is phone-only`);
+        break;
       default:
         this.handlers.onLog("drop: unknown payload");
     }
@@ -1758,6 +1826,59 @@ export class SyncSession {
     if (!peer) throw new Error("unknown peer");
     const body = photoListRequestBody(this.local.deviceId, request, targetId);
     if (!body) throw new Error("invalid photo list request");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  async sendMessageThreadRequest(
+    request: { requestId: string; offset?: number; limit?: number },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = messageThreadRequestBody(
+      this.local.deviceId,
+      request,
+      targetId,
+    );
+    if (!body) throw new Error("invalid message thread request");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  async sendMessageListRequest(
+    request: {
+      requestId: string;
+      threadId: string;
+      offset?: number;
+      limit?: number;
+    },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = messageListRequestBody(this.local.deviceId, request, targetId);
+    if (!body) throw new Error("invalid message list request");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  async sendPhoneMessage(
+    send: {
+      requestId: string;
+      address: string;
+      body: string;
+      threadId?: string;
+    },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = messageSendBody(this.local.deviceId, send, targetId);
+    if (!body) throw new Error("invalid message send");
     await this.sendEncryptedTo(targetId, peer, body);
   }
 

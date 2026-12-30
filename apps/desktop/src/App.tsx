@@ -19,6 +19,8 @@ import {
   type PhotoAlbumRef,
   type PhotoItemRef,
   type PhotoStatusPayload,
+  type MessageItemRef,
+  type MessageStatusPayload,
   type SecretKind,
 } from "@involvex/protocol";
 import { getVersion } from "@tauri-apps/api/app";
@@ -105,6 +107,11 @@ import {
   upsertMirroredNotification,
   type MirroredNotificationRow,
 } from "./services/mirroredNotifications";
+import {
+  mergeInboxThreads,
+  upsertIncomingMessage,
+  type InboxThread,
+} from "./services/messagesInbox";
 import { extractNotificationCode } from "./services/notificationOtp";
 import { enqueueOutbox, listOutbox, removeOutboxItem } from "./services/outbox";
 import { RelayClient } from "./services/relay";
@@ -244,6 +251,7 @@ type NavTab =
   | "send"
   | "files"
   | "photos"
+  | "messages"
   | "notes"
   | "commands"
   | "keyboard"
@@ -298,6 +306,7 @@ const NAV_LABELS: Record<NavTab, string> = {
   connection: "Connection",
   files: "Files",
   photos: "Photos",
+  messages: "Messages",
   notes: "Notes & Vault",
   commands: "Commands",
   keyboard: "Keyboard",
@@ -310,6 +319,7 @@ const NAV_ICONS: Record<NavTab, string> = {
   connection: "hub",
   files: "folder_open",
   photos: "photo_library",
+  messages: "sms",
   notes: "lock",
   commands: "terminal",
   keyboard: "keyboard",
@@ -417,6 +427,20 @@ export default function App() {
   );
   const [photoError, setPhotoError] = useState("");
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [messageThreads, setMessageThreads] = useState<InboxThread[]>([]);
+  const [messageItems, setMessageItems] = useState<MessageItemRef[]>([]);
+  const [messageStatus, setMessageStatus] =
+    useState<MessageStatusPayload | null>(null);
+  const [messageError, setMessageError] = useState("");
+  const [messageBusy, setMessageBusy] = useState(false);
+  const [selectedMessageThread, setSelectedMessageThread] =
+    useState<InboxThread | null>(null);
+  const [messageDraft, setMessageDraft] = useState("");
+  const [messageComposeAddress, setMessageComposeAddress] = useState("");
+  const messageThreadsRef = useRef<InboxThread[]>([]);
+  messageThreadsRef.current = messageThreads;
+  const selectedMessageThreadRef = useRef<InboxThread | null>(null);
+  selectedMessageThreadRef.current = selectedMessageThread;
   const photoBackupLedgerRef = useRef<PhotoBackupLedger>(
     loadPhotoBackupLedger(),
   );
@@ -851,6 +875,75 @@ export default function App() {
       },
       onPhotoStatus: (status) => {
         setPhotoStatus(status);
+      },
+      onMessageStatus: (status) => {
+        setMessageStatus(status);
+      },
+      onMessageThread: (list) => {
+        setMessageBusy(false);
+        if (list.error) setMessageError(list.error);
+        else if (list.denied) {
+          setMessageError(
+            "SMS access is off on the phone. Chat replies still use mirrored notifications.",
+          );
+        } else setMessageError("");
+        setMessageThreads(
+          mergeInboxThreads(list.threads, [], Boolean(list.denied)),
+        );
+      },
+      onMessageIncoming: (incoming) => {
+        if (incoming.requestId) {
+          setMessageBusy(false);
+          if (incoming.error) setMessageError(incoming.error);
+          else if (incoming.denied) {
+            setMessageError("SMS access is off on the phone.");
+          }
+          setMessageItems(incoming.messages);
+          return;
+        }
+        const live = incoming.messages[0];
+        if (!live) return;
+        const selected = selectedMessageThreadRef.current;
+        if (selected?.source === "sms" && selected.id === live.threadId) {
+          setMessageItems((prev) => upsertIncomingMessage(prev, live));
+        }
+        setMessageThreads((prev) => {
+          const sms = prev.filter((row) => row.source === "sms");
+          const chat = prev.filter((row) => row.source === "chat");
+          const nextSms = sms.some((row) => row.id === live.threadId)
+            ? sms.map((row) =>
+                row.id === live.threadId
+                  ? {
+                      ...row,
+                      snippet: live.body.slice(0, 120),
+                      date: live.date,
+                      unread: row.unread + 1,
+                    }
+                  : row,
+              )
+            : [
+                {
+                  id: live.threadId,
+                  address: live.address,
+                  snippet: live.body.slice(0, 120),
+                  date: live.date,
+                  unread: 1,
+                  kind: live.kind,
+                  source: "sms" as const,
+                },
+                ...sms,
+              ];
+          return [...nextSms, ...chat].sort((a, b) => b.date - a.date);
+        });
+      },
+      onMessageSendResult: (result) => {
+        if (result.ok) {
+          setMessageDraft("");
+          log("sms sent");
+        } else {
+          setMessageError(result.error ?? "SMS send failed");
+          log(`sms send failed: ${result.error ?? "unknown"}`);
+        }
       },
       onFileTransfer: async (file) => {
         try {
@@ -1696,6 +1789,50 @@ export default function App() {
         }),
       );
       unsubs.push(
+        await listen<string>("isync-messages", (e) => {
+          const raw = (e.payload || "").trim();
+          if (!settingsRef.current.showPhoneMessages) {
+            log("isync messages ignored: show phone messages off");
+            return;
+          }
+          if (!raw) {
+            void sessionRef.current
+              ?.sendMessageThreadRequest({
+                requestId: `mt-${Date.now()}`,
+                offset: 0,
+                limit: 8,
+              })
+              .then(() => log("isync messages refresh"))
+              .catch((err) => log(`isync messages failed: ${String(err)}`));
+            return;
+          }
+          try {
+            const parsed = JSON.parse(raw) as {
+              address?: string;
+              body?: string;
+              threadId?: string;
+            };
+            const address = (parsed.address || "").trim();
+            const body = (parsed.body || "").trim();
+            if (!address || !body) {
+              log("isync messages ignored: address and body required");
+              return;
+            }
+            void sessionRef.current
+              ?.sendPhoneMessage({
+                requestId: `ms-${Date.now()}`,
+                address,
+                body,
+                threadId: parsed.threadId,
+              })
+              .then(() => log("isync sms sent"))
+              .catch((err) => log(`isync sms failed: ${String(err)}`));
+          } catch {
+            log("isync messages ignored: bad JSON");
+          }
+        }),
+      );
+      unsubs.push(
         await listen<string>("isync-media", (e) => {
           const action = (e.payload || "").trim();
           if (!settingsRef.current.showPhoneMedia) {
@@ -1984,6 +2121,17 @@ export default function App() {
           ts: reading.ts,
         };
       })(),
+      messages: settings.showPhoneMessages
+        ? messageThreadsRef.current.map((row) => ({
+            id: row.id,
+            address: row.address,
+            snippet: row.snippet,
+            date: row.date,
+            unread: row.unread,
+            kind: row.kind,
+            source: row.source,
+          }))
+        : [],
       phoneQuickState: (() => {
         if (!activePeerId) return null;
         const reading = s?.phoneQuickStateFor(activePeerId);
@@ -2037,6 +2185,7 @@ export default function App() {
     mediaEpoch,
     phoneQuickEpoch,
     settings.showPhoneMedia,
+    settings.showPhoneMessages,
     notes,
     history,
     live,
@@ -3350,6 +3499,120 @@ export default function App() {
     } catch (e) {
       log(`notif code copy: ${String(e)}`);
       toast("Copy failed", "err");
+    }
+  }
+
+  async function refreshPhoneMessages(): Promise<void> {
+    if (!settings.showPhoneMessages) {
+      toast("Phone messages are off", "err");
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    setMessageBusy(true);
+    try {
+      await session.sendMessageThreadRequest({
+        requestId: `mt-${Date.now()}`,
+        offset: 0,
+        limit: 8,
+      });
+    } catch (e) {
+      setMessageBusy(false);
+      log(`message threads: ${String(e)}`);
+      toast("Message list failed", "err");
+    }
+  }
+
+  async function openMessageThread(thread: InboxThread): Promise<void> {
+    setSelectedMessageThread(thread);
+    setMessageItems([]);
+    if (thread.source === "chat") {
+      setMessageItems([
+        {
+          id: thread.notificationKey || thread.id,
+          threadId: "0",
+          address:
+            thread.address.replace(/[^0-9A-Za-z+]/g, "").slice(0, 32) || "chat",
+          body: thread.snippet,
+          date: thread.date,
+          direction: "in",
+          kind: "sms",
+        },
+      ]);
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) return;
+    setMessageBusy(true);
+    try {
+      await session.sendMessageListRequest({
+        requestId: `ml-${Date.now()}`,
+        threadId: thread.id,
+        offset: 0,
+        limit: 12,
+      });
+    } catch (e) {
+      setMessageBusy(false);
+      log(`message list: ${String(e)}`);
+    }
+  }
+
+  async function sendSelectedMessage(): Promise<void> {
+    const thread = selectedMessageThread;
+    const text = messageDraft.trim();
+    if (!thread || !text) return;
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    try {
+      if (thread.source === "chat") {
+        if (!thread.notificationKey || !thread.canReply) {
+          toast("This chat cannot be replied to from here", "err");
+          return;
+        }
+        await session.sendNotificationReply(
+          {
+            notificationKey: thread.notificationKey,
+            text,
+            packageName: thread.packageName,
+          },
+          thread.from,
+        );
+        setMessageDraft("");
+        toast("Reply sent", "ok");
+        return;
+      }
+      await session.sendPhoneMessage({
+        requestId: `ms-${Date.now()}`,
+        address: thread.address,
+        body: text,
+        threadId: thread.id,
+      });
+    } catch (e) {
+      log(`message send: ${String(e)}`);
+      toast("Send failed", "err");
+    }
+  }
+
+  async function sendNewSms(): Promise<void> {
+    const address = messageComposeAddress.trim();
+    const text = messageDraft.trim();
+    if (!address || !text) return;
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    try {
+      await session.sendPhoneMessage({
+        requestId: `ms-${Date.now()}`,
+        address,
+        body: text,
+      });
+    } catch (e) {
+      log(`sms compose: ${String(e)}`);
+      toast("Send failed", "err");
     }
   }
 
@@ -5206,6 +5469,124 @@ export default function App() {
           </article>
         ) : null}
 
+        {tab === "messages" ? (
+          <article className="card">
+            <h2>Phone messages</h2>
+            {!settings.showPhoneMessages ? (
+              <p className="hint">
+                Turn on Show phone messages in Settings. The phone must also
+                enable Share messages with PC.
+              </p>
+            ) : (
+              <>
+                <p className="muted small">
+                  SMS/MMS threads come from the phone. Chat apps appear as
+                  mirrored notifications and reply through the existing
+                  notification path. Chat databases are never read.
+                </p>
+                {messageStatus?.denied ? (
+                  <p className="hint">
+                    SMS permission is missing on the phone. Showing replyable
+                    notifications only.
+                  </p>
+                ) : null}
+                {messageError ? <p className="hint">{messageError}</p> : null}
+                {!live && !relayEnabled ? (
+                  <p className="hint">{offlineHint}</p>
+                ) : null}
+                <div className="row">
+                  <button
+                    type="button"
+                    disabled={messageBusy || (!live && !relayEnabled)}
+                    onClick={() => void refreshPhoneMessages()}
+                  >
+                    Refresh
+                  </button>
+                </div>
+                <div className="row">
+                  <div className="stack">
+                    {mergeInboxThreads(
+                      messageThreads
+                        .filter((row) => row.source === "sms")
+                        .map((row) => ({
+                          id: row.id,
+                          address: row.address,
+                          snippet: row.snippet,
+                          date: row.date,
+                          unread: row.unread,
+                          kind: row.kind,
+                        })),
+                      mirroredNotifications,
+                      Boolean(messageStatus?.denied),
+                    ).map((thread) => (
+                      <button
+                        key={`${thread.source}:${thread.id}:${thread.notificationKey ?? ""}`}
+                        type="button"
+                        className={
+                          selectedMessageThread?.id === thread.id &&
+                          selectedMessageThread.source === thread.source
+                            ? ""
+                            : "ghost"
+                        }
+                        onClick={() => void openMessageThread(thread)}
+                      >
+                        {thread.address} · {thread.snippet || "(empty)"}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="stack">
+                    {messageItems.map((item) => (
+                      <p
+                        key={`${item.kind}:${item.id}`}
+                        className="muted small"
+                      >
+                        {item.direction === "out" ? "You" : item.address}:{" "}
+                        {item.body}
+                        {item.attachmentCount
+                          ? ` · ${item.attachmentCount} attachment(s)`
+                          : ""}
+                      </p>
+                    ))}
+                    {selectedMessageThread ? (
+                      <>
+                        <textarea
+                          value={messageDraft}
+                          onChange={(e) => setMessageDraft(e.target.value)}
+                          placeholder="Reply"
+                          rows={3}
+                        />
+                        <button
+                          type="button"
+                          disabled={!messageDraft.trim()}
+                          onClick={() => void sendSelectedMessage()}
+                        >
+                          Send
+                        </button>
+                      </>
+                    ) : null}
+                    <hr className="divider" />
+                    <h3>New SMS</h3>
+                    <input
+                      value={messageComposeAddress}
+                      onChange={(e) => setMessageComposeAddress(e.target.value)}
+                      placeholder="Phone number"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        !messageComposeAddress.trim() || !messageDraft.trim()
+                      }
+                      onClick={() => void sendNewSms()}
+                    >
+                      Send SMS
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </article>
+        ) : null}
+
         {tab === "files" ? (
           <article className="card">
             <h2>Files</h2>
@@ -6533,6 +6914,25 @@ export default function App() {
                       next.showPhoneNotifications
                         ? "phone notifications on"
                         : "phone notifications off",
+                    );
+                  }}
+                />
+                <ToggleSwitch
+                  checked={settings.showPhoneMessages}
+                  label="Show phone messages"
+                  description="Read SMS/MMS threads and send SMS. Chat apps use mirrored notification replies. Needs Share messages on the phone."
+                  onChange={(val) => {
+                    const next = saveSettings({ showPhoneMessages: val });
+                    setSettings(next);
+                    if (!next.showPhoneMessages) {
+                      setMessageThreads([]);
+                      setMessageItems([]);
+                      setSelectedMessageThread(null);
+                    }
+                    log(
+                      next.showPhoneMessages
+                        ? "phone messages on"
+                        : "phone messages off",
                     );
                   }}
                 />
