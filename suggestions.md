@@ -405,14 +405,13 @@ No audio routing over Sync. Call signalling is LAN-first; text `call_state`
 may fall back to the relay. If the spike fails, v1 still ships notify +
 dial-out + history. Native rebuild.
 
-### N7. Resumable transfers, bandwidth caps and scheduling — **M/L** (promoted C4)
+### N7. Resumable transfers, bandwidth caps and scheduling — **M/L** (promoted C4) — done
 
-Add an `offset` resume token on `file_offer` and a chunk ACK/bitmap so a
-dropped transfer continues instead of restarting at zero. Settings: "LAN only
-for files" and an over-relay bandwidth cap. Keep the 100 MiB soft cap and
-relay frame limits. Update `docs/protocol.md`. Prerequisite for reliable N4
-photo backup. Both sides must still be online for chunked files over the
-relay.
+`file_offer` carries an optional `offset` resume token; receivers ACK with
+`file_ack` (`offset` + chunk bitmap). Dropped transfers re-offer the same
+`transferId` and continue. Settings: **LAN only for files** and an over-relay
+bandwidth cap. Soft cap stays 100 MiB. Both sides must still be online for
+chunked files over the relay. Prerequisite for reliable N4 photo backup.
 
 ---
 

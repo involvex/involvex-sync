@@ -2,10 +2,13 @@ import { describe, expect, mock, test, beforeEach } from "bun:test";
 import {
   decryptFrame,
   encryptFrame,
+  FILE_CHUNK_BYTES,
   generateDeviceKeys,
+  hashBytes,
   hashText,
   parseFrame,
   serializeFrame,
+  toBase64,
   type DeviceKeys,
   type PeerPublicKeys,
 } from "@involvex/protocol";
@@ -1163,6 +1166,99 @@ describe("SyncSession peer routing", () => {
     // Replacing the same transferId does not grow past the cap.
     await session.handleIncomingRaw(offer("t4"), 1);
     expect(session.assemblerCount()).toBe(3);
+  });
+
+  test("matching file_offer resumes a partial transfer instead of wiping it", async () => {
+    const { session, desk, logs } = harness();
+    const phone = generateDeviceKeys();
+    session.setPeers([peer(phone, "Phone")]);
+    session.setActivePeer(phone.deviceId);
+    await identifyOn(session, phone, desk, 1);
+
+    const bytes = new Uint8Array(FILE_CHUNK_BYTES + 40);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+    const chunk0 = toBase64(bytes.subarray(0, FILE_CHUNK_BYTES));
+    const offerBody = {
+      v: 1 as const,
+      id: "offer-resume",
+      from: phone.deviceId,
+      ts: Date.now(),
+      payload: {
+        type: "file_offer" as const,
+        transferId: "resume-1",
+        name: "resume.bin",
+        mimeType: "application/octet-stream",
+        size: bytes.byteLength,
+        totalChunks: 2,
+        hash: hashBytes(bytes),
+      },
+    };
+    await session.handleIncomingRaw(
+      serializeFrame(encryptFrame(offerBody, phone, peerKeys(desk))),
+      1,
+    );
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "chunk-0",
+            from: phone.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "file_chunk" as const,
+              transferId: "resume-1",
+              index: 0,
+              dataBase64: chunk0,
+            },
+          },
+          phone,
+          peerKeys(desk),
+        ),
+      ),
+      1,
+    );
+    expect(session.inboundTransfers()[0]?.percent).toBe(50);
+
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            ...offerBody,
+            id: "offer-resume-2",
+            payload: { ...offerBody.payload, offset: FILE_CHUNK_BYTES },
+          },
+          phone,
+          peerKeys(desk),
+        ),
+      ),
+      1,
+    );
+    expect(session.assemblerCount()).toBe(1);
+    expect(session.inboundTransfers()[0]?.percent).toBe(50);
+    expect(logs.some((l) => l.includes("file resume resume.bin"))).toBe(true);
+  });
+
+  test("LAN only for files rejects a relay-only send", async () => {
+    const { session } = harness();
+    const phone = generateDeviceKeys();
+    const laptop = generateDeviceKeys();
+    session.setPeers([peer(phone, "Phone"), peer(laptop, "Laptop")]);
+    session.setActivePeer(phone.deviceId);
+    session.setRelaySender((raw) => relaySent.push(raw));
+    session.setFilePolicy({ lanOnly: true, relayBytesPerSec: 0 });
+    let lanOnlyError = "";
+    try {
+      await session.sendFile({
+        name: "a.bin",
+        mimeType: "application/octet-stream",
+        data: new Uint8Array([1, 2, 3]),
+      });
+    } catch (e) {
+      lanOnlyError = e instanceof Error ? e.message : String(e);
+    }
+    expect(lanOnlyError).toMatch(/LAN only for files/);
+    expect(relaySent).toEqual([]);
   });
 
   test("rejects oversized single-shot file_transfer before decode", async () => {

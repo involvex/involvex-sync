@@ -4,12 +4,19 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import {
   ChunkAssembler,
   assertClipboardImageSize,
+  chunkByteOffset,
   chunkCountForSize,
+  clampResumeOffset,
+  decodeChunkBitmap,
+  encodeChunkBitmap,
   iterateFileChunks,
+  missingChunkIndexes,
   planChunkedTransfer,
   toBase64,
 } from "./transfer";
 import { FILE_CHUNK_BYTES, MAX_CLIPBOARD_IMAGE_BYTES } from "./types";
+import { fileAckBody, fileOfferBody } from "./frame";
+import { generateDeviceKeys } from "./crypto";
 
 describe("chunked transfer", () => {
   test("roundtrip plan + assemble", () => {
@@ -87,5 +94,77 @@ describe("chunked transfer", () => {
           purpose: "clipboard",
         }),
     ).toThrow(/clipboard offer/);
+  });
+
+  test("bitmap + contiguous offset resume skips received chunks", () => {
+    const size = FILE_CHUNK_BYTES * 3 + 20;
+    const bytes = new Uint8Array(size);
+    for (let i = 0; i < size; i++) bytes[i] = i % 199;
+    const plan = planChunkedTransfer(
+      "r1",
+      "resume.bin",
+      "application/octet-stream",
+      bytes,
+    );
+    const asm = new ChunkAssembler(plan);
+    asm.addChunk(0, plan.chunks[0]!);
+    asm.addChunk(2, plan.chunks[2]!);
+    expect(asm.nextMissingIndex()).toBe(1);
+    expect(asm.nextContiguousOffset()).toBe(FILE_CHUNK_BYTES);
+    expect(asm.hasChunk(0)).toBe(true);
+    expect(asm.hasChunk(1)).toBe(false);
+    const hex = asm.bitmapHex();
+    const flags = decodeChunkBitmap(hex, plan.totalChunks);
+    expect(flags).toEqual([true, false, true, false]);
+    expect(missingChunkIndexes(flags ?? [])).toEqual([1, 3]);
+    expect(encodeChunkBitmap([true, false, true, false])).toBe(hex);
+    expect(chunkByteOffset(2)).toBe(FILE_CHUNK_BYTES * 2);
+    expect(clampResumeOffset(FILE_CHUNK_BYTES, size)).toBe(FILE_CHUNK_BYTES);
+    expect(clampResumeOffset(-4, size)).toBe(0);
+    expect(
+      asm.matchesOffer({
+        name: "resume.bin",
+        size,
+        totalChunks: plan.totalChunks,
+      }),
+    ).toBe(true);
+    expect(
+      asm.matchesOffer({
+        name: "other.bin",
+        size,
+        totalChunks: plan.totalChunks,
+      }),
+    ).toBe(false);
+  });
+
+  test("file_offer offset and file_ack roundtrip", () => {
+    const keys = generateDeviceKeys();
+    const offer = fileOfferBody(keys.deviceId, {
+      transferId: "t-resume",
+      name: "a.bin",
+      mimeType: "application/octet-stream",
+      size: FILE_CHUNK_BYTES * 2,
+      totalChunks: 2,
+      hash: "abc",
+      offset: FILE_CHUNK_BYTES,
+    });
+    expect(offer.payload.type).toBe("file_offer");
+    if (offer.payload.type === "file_offer") {
+      expect(offer.payload.offset).toBe(FILE_CHUNK_BYTES);
+      expect(offer.payload.hash).toBe("abc");
+    }
+    const ack = fileAckBody(keys.deviceId, {
+      transferId: "t-resume",
+      offset: FILE_CHUNK_BYTES,
+      bitmap: encodeChunkBitmap([true, false]),
+    });
+    expect(ack?.payload.type).toBe("file_ack");
+    if (ack?.payload.type === "file_ack") {
+      expect(ack.payload.offset).toBe(FILE_CHUNK_BYTES);
+      expect(decodeChunkBitmap(ack.payload.bitmap, 2)).toEqual([true, false]);
+    }
+    expect(
+      fileAckBody(keys.deviceId, { transferId: "", offset: 0 }),
+    ).toBeNull();
   });
 });

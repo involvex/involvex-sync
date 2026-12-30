@@ -63,7 +63,24 @@ export type MobileAppSettings = {
   folderSyncUri: string;
   /** Friendly label for the watch folder. */
   folderSyncLabel: string;
+  /** When true, purpose=`file` transfers stay on LAN. */
+  fileLanOnly: boolean;
+  /** Over-relay file cap in bytes/sec. 0 = unlimited. */
+  relayFileBytesPerSec: number;
 };
+
+export const RELAY_FILE_RATE_PRESETS: readonly number[] = [
+  0,
+  256 * 1024,
+  512 * 1024,
+  1024 * 1024,
+];
+
+export function parseRelayFileBytesPerSec(value: unknown): number {
+  const n = typeof value === "string" ? Number(value) : value;
+  if (typeof n === "number" && RELAY_FILE_RATE_PRESETS.includes(n)) return n;
+  return 0;
+}
 
 export const defaultMobileAppSettings: MobileAppSettings = {
   incomingFilesUri: "",
@@ -83,6 +100,8 @@ export const defaultMobileAppSettings: MobileAppSettings = {
   folderSyncEnabled: false,
   folderSyncUri: "",
   folderSyncLabel: "",
+  fileLanOnly: false,
+  relayFileBytesPerSec: 0,
 };
 
 const defaults = defaultMobileAppSettings;
@@ -171,6 +190,13 @@ export async function loadAppSettings(): Promise<MobileAppSettings> {
         typeof parsed.folderSyncLabel === "string"
           ? parsed.folderSyncLabel
           : defaults.folderSyncLabel,
+      fileLanOnly:
+        typeof parsed.fileLanOnly === "boolean"
+          ? parsed.fileLanOnly
+          : defaults.fileLanOnly,
+      relayFileBytesPerSec: parseRelayFileBytesPerSec(
+        parsed.relayFileBytesPerSec,
+      ),
     };
   } catch {
     return { ...defaults };
@@ -239,6 +265,14 @@ export async function saveAppSettings(
       typeof patch.folderSyncLabel === "string"
         ? patch.folderSyncLabel.trim()
         : current.folderSyncLabel,
+    fileLanOnly:
+      typeof patch.fileLanOnly === "boolean"
+        ? patch.fileLanOnly
+        : current.fileLanOnly,
+    relayFileBytesPerSec:
+      patch.relayFileBytesPerSec !== undefined
+        ? parseRelayFileBytesPerSec(patch.relayFileBytesPerSec)
+        : current.relayFileBytesPerSec,
   };
   await SecureStore.setItemAsync(KEY, JSON.stringify(next));
   return next;

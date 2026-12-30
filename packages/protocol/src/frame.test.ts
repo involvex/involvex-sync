@@ -155,10 +155,12 @@ describe("frame encrypt/decrypt", () => {
       size: 1,
       totalChunks: 1,
       relativePath: "../evil.pdf",
+      offset: 0,
     });
     expect(
       offer.payload.type === "file_offer" &&
-        offer.payload.relativePath === undefined,
+        offer.payload.relativePath === undefined &&
+        offer.payload.offset === undefined,
     ).toBe(true);
 
     const asm = new ChunkAssembler({

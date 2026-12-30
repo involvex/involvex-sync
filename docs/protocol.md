@@ -18,7 +18,7 @@ Version: `1`
 Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `termux_open_url`, `termux_clipboard_set` (legacy — receive-only; prefer
 `remote_command` + `shell: "termux"`), `file_transfer`, `file_offer`,
-`file_chunk`, `file_done`, `file_abort`, `notification_mirror`,
+`file_chunk`, `file_ack`, `file_done`, `file_abort`, `notification_mirror`,
 `notification_reply`, `keyboard_text`, `keyboard_key`, `keyboard_status`,
 `find_phone`, `speak_text`, `remote_command`, `remote_command_result`,
 `adb_screencap_request`,
@@ -28,6 +28,24 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 
 Chunked files: soft cap 100 MiB, ~64 KiB decoded chunks, `sha256` on
 `file_done`. Legacy `file_transfer` remains for ≤2 MiB.
+
+Resume (optional; older peers ignore unknown fields/types):
+
+- `file_offer` may carry `offset` (next contiguous byte) and should carry
+  `hash` (sha256 of the full file) so a re-offer can match an in-flight
+  receive.
+- `file_chunk` may carry `offset` (`index * 64 KiB`). Receivers still key
+  chunks by `index`.
+- `file_ack` (receiver → sender): `{ transferId, offset, bitmap? }`. `offset`
+  is the next contiguous byte held from the start. `bitmap` is hex of
+  received-chunk flags (bit _i_ = chunk _i_). Receivers ACK after the offer
+  and every 8 new chunks. Senders that drop mid-transfer re-offer the same
+  `transferId` and skip chunks the ACK already holds. Both sides must stay
+  online for chunked files over the relay; the offline mailbox still refuses
+  large frames.
+- Settings **LAN only for files** keep purpose=`file` transfers on a live LAN
+  socket. Clipboard images may still use the relay. An over-relay byte/sec
+  cap paces chunk sends when the live path is the relay.
 
 Optional `relativePath` on `file_offer` / `file_transfer` (e.g.
 `notes/2026/a.pdf`): relative, forward slashes, no `..`, max 8 segments.

@@ -127,6 +127,7 @@ import {
 import {
   loadSettings,
   parseClipboardHistoryMax,
+  RELAY_FILE_RATE_PRESETS,
   resolveTheme,
   saveSettings,
   type DesktopSettings,
@@ -1136,6 +1137,13 @@ export default function App() {
       }
     }
   }, [session]);
+
+  useEffect(() => {
+    session?.setFilePolicy({
+      lanOnly: settings.fileLanOnly,
+      relayBytesPerSec: settings.relayFileBytesPerSec,
+    });
+  }, [session, settings.fileLanOnly, settings.relayFileBytesPerSec]);
 
   useEffect(() => {
     if (!session) return;
@@ -5881,6 +5889,40 @@ export default function App() {
                       defaultIncomingDir || "Downloads/involvex-Sync"
                     }
                   />
+                </label>
+                <ToggleSwitch
+                  checked={settings.fileLanOnly}
+                  label="LAN only for files"
+                  description="Keep file and folder transfers on the local network. Clipboard images can still use the relay."
+                  onChange={(val) => {
+                    const next = saveSettings({ fileLanOnly: val });
+                    setSettings(next);
+                    log(
+                      next.fileLanOnly
+                        ? "files LAN only"
+                        : "files LAN or relay",
+                    );
+                  }}
+                />
+                <label className="stack">
+                  Relay file speed
+                  <select
+                    value={String(settings.relayFileBytesPerSec)}
+                    onChange={(e) => {
+                      const next = saveSettings({
+                        relayFileBytesPerSec: Number(e.target.value),
+                      });
+                      setSettings(next);
+                    }}
+                  >
+                    {RELAY_FILE_RATE_PRESETS.map((rate) => (
+                      <option key={rate} value={String(rate)}>
+                        {rate === 0
+                          ? "Unlimited"
+                          : `${Math.round(rate / 1024)} KiB/s`}
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <label className="stack">
                   scrcpy path

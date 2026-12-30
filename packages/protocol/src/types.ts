@@ -27,6 +27,7 @@ export type MessageType =
   | "file_transfer"
   | "file_offer"
   | "file_chunk"
+  | "file_ack"
   | "file_done"
   | "file_abort"
   | "notification_mirror"
@@ -65,6 +66,15 @@ export const MAX_CLIPBOARD_IMAGE_BYTES = 2 * 1024 * 1024;
 
 /** Decoded chunk size for file_chunk payloads (~64 KiB). */
 export const FILE_CHUNK_BYTES = 64 * 1024;
+
+/** Send a `file_ack` after this many newly received chunks. */
+export const FILE_ACK_EVERY_CHUNKS = 8;
+
+/** How long a dropped chunked transfer may wait to resume. */
+export const FILE_TRANSFER_RESUME_TTL_MS = 10 * 60_000;
+
+/** Max hex chars for a chunk bitmap (`ceil(chunks/8)*2`; 100 MiB ≈ 400). */
+export const MAX_FILE_ACK_BITMAP_CHARS = 512;
 
 /** Why a file_* payload was sent. Default / omit = normal file save. */
 export type FileTransferPurpose = "file" | "clipboard";
@@ -166,6 +176,11 @@ export type FileOfferPayload = {
    * `name` stays the basename. Older peers omit this and save in the root.
    */
   relativePath?: string;
+  /**
+   * Resume token: next contiguous byte the sender believes the receiver has.
+   * Older peers omit this and start at 0. Receivers trust their own bitmap.
+   */
+  offset?: number;
 };
 
 export type FileChunkPayload = {
@@ -174,6 +189,24 @@ export type FileChunkPayload = {
   index: number;
   /** Base64 of this chunk only. */
   dataBase64: string;
+  /**
+   * Byte offset of this chunk (`index * FILE_CHUNK_BYTES`). Optional;
+   * older peers omit it and receivers use `index` alone.
+   */
+  offset?: number;
+};
+
+/**
+ * Receiver → sender: which chunks landed. Used to resume a dropped transfer
+ * without restarting at chunk 0. Older peers ignore this payload.
+ */
+export type FileAckPayload = {
+  type: "file_ack";
+  transferId: string;
+  /** Next contiguous byte offset the receiver holds from the start. */
+  offset: number;
+  /** Hex bitmap of received chunks (bit i = chunk i). Optional. */
+  bitmap?: string;
 };
 
 export type FileDonePayload = {
@@ -571,6 +604,7 @@ export type MessagePayload =
   | FileTransferPayload
   | FileOfferPayload
   | FileChunkPayload
+  | FileAckPayload
   | FileDonePayload
   | FileAbortPayload
   | NotificationMirrorPayload
