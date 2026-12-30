@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.1.8] - 2026-12-30
+
+### Features
+
+- add notification actions, dismiss, and OTP copy
+- deliver notification actions and dismiss sync
+- add notification action and dismiss payloads
+- add phone quick controls UI, tray, and isync phone
+- apply phone quick controls behind a dedicated opt-in
+- add phone_control and phone_quick_state payloads
+- resume dropped file transfers and cap relay speed
+- add phone media session control and isync completions
+- add peer nicknames and clipboard auto-sync rules
+- reply to mirrored phone notifications
+- speak text on the phone
+
+### Fixes
+
+- align clipboard rule enabled checkbox
+- warn about incomplete clipboard rules and save mobile nicknames on blur
+
+### Docs
+
+- document notification actions and mark N3 done
+- document phone quick controls and mark N2 done
+- queue Phone Link daily-driver parity items
+
+### Other
+
+- keep isync.ts non-executable
+- update expo
+
 ## [0.1.7] - 2026-12-26
 
 ### Features
