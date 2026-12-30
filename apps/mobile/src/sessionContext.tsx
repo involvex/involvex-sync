@@ -10,6 +10,7 @@ import {
   pairingSas,
   parsePairingQr,
   photoBackupRelativePath,
+  mmsAttachmentRelativePath,
   type PairAcceptPayload,
 } from "@involvex/protocol";
 import { useCameraPermissions } from "expo-camera";
@@ -97,8 +98,10 @@ import {
   listPhonePhotos,
 } from "../modules/invx-photos/src";
 import {
+  exportMmsPart,
   getSmsPermissionState,
   latestIncomingSms,
+  listMmsParts,
   listSmsMessages,
   listSmsThreads,
   sendPhoneSms,
@@ -1232,6 +1235,52 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             ? `sms sent to ${send.address}`
             : `sms send failed: ${result.error ?? "unknown"}`,
         );
+      },
+      onMessageMmsFetch: async (fetch, from) => {
+        const s = sessionRef.current;
+        if (!s) return;
+        if (!appSettingsRef.current.messagesEnabled) {
+          log("mms fetch denied (messages off)");
+          return;
+        }
+        if (s.activeDeviceId && from !== s.activeDeviceId) {
+          log("mms fetch ignored (not active peer)");
+          return;
+        }
+        try {
+          const parts = await listMmsParts(fetch.messageId);
+          if (parts.length === 0) {
+            log(`mms fetch empty ${fetch.messageId}`);
+            return;
+          }
+          for (const part of parts) {
+            const exported = await exportMmsPart(fetch.messageId, part.partId);
+            if (!exported.ok || !exported.path) {
+              log(`mms export failed: ${exported.error ?? "unknown"}`);
+              continue;
+            }
+            const dataBase64 = await FileSystem.readAsStringAsync(
+              exported.path,
+              {
+                encoding: FileSystem.EncodingType.Base64,
+              },
+            );
+            const name = exported.name ?? part.name ?? `${part.partId}.bin`;
+            await s.sendFile({
+              name,
+              mimeType:
+                exported.mimeType ??
+                part.mimeType ??
+                "application/octet-stream",
+              dataBase64,
+              purpose: "mms",
+              relativePath: mmsAttachmentRelativePath(fetch.messageId, name),
+            });
+          }
+          log(`mms attachments → PC ${fetch.messageId} (${parts.length})`);
+        } catch (e) {
+          log(`mms fetch failed: ${String(e)}`);
+        }
       },
       onPhotoFetch: async (fetch, from) => {
         const s = sessionRef.current;

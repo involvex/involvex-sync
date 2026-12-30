@@ -44,6 +44,22 @@ export type SmsSendResult = {
   error?: string;
 };
 
+export type SmsMmsPart = {
+  partId: string;
+  name: string;
+  mimeType: string;
+  size: number;
+};
+
+export type SmsMmsExportResult = {
+  ok: boolean;
+  error?: string;
+  path?: string;
+  name?: string;
+  mimeType?: string;
+  size?: number;
+};
+
 type InvxSmsNative = {
   permissionState(): Promise<SmsPermissionState>;
   listThreads(offset: number, limit: number): Promise<SmsThreadListResult>;
@@ -54,6 +70,8 @@ type InvxSmsNative = {
   ): Promise<SmsMessageListResult>;
   sendSms(address: string, body: string): Promise<SmsSendResult>;
   latestIncoming(): Promise<SmsMessage | null>;
+  listMmsParts(messageId: string): Promise<SmsMmsPart[]>;
+  exportMmsPart(messageId: string, partId: string): Promise<SmsMmsExportResult>;
 };
 
 let native: InvxSmsNative | null = null;
@@ -117,4 +135,19 @@ export async function sendPhoneSms(
 export async function latestIncomingSms(): Promise<SmsMessage | null> {
   if (Platform.OS !== "android" || !native?.latestIncoming) return null;
   return native.latestIncoming();
+}
+
+export async function listMmsParts(messageId: string): Promise<SmsMmsPart[]> {
+  if (Platform.OS !== "android" || !native?.listMmsParts) return [];
+  return native.listMmsParts(messageId);
+}
+
+export async function exportMmsPart(
+  messageId: string,
+  partId: string,
+): Promise<SmsMmsExportResult> {
+  if (Platform.OS !== "android" || !native?.exportMmsPart) {
+    return { ok: false, error: "sms module unavailable" };
+  }
+  return native.exportMmsPart(messageId, partId);
 }

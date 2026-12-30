@@ -1,13 +1,17 @@
 package app.involvex.sync.sms
 
 import android.Manifest
+import android.content.ContentUris
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
 import android.telephony.SmsManager
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
+import java.io.FileOutputStream
 
 class InvxSmsModule : Module() {
   override fun definition() = ModuleDefinition {
@@ -31,6 +35,14 @@ class InvxSmsModule : Module() {
 
     AsyncFunction("latestIncoming") {
       latestIncoming()
+    }
+
+    AsyncFunction("listMmsParts") { messageId: String ->
+      listMmsParts(messageId)
+    }
+
+    AsyncFunction("exportMmsPart") { messageId: String, partId: String ->
+      exportMmsPart(messageId, partId)
     }
   }
 
@@ -391,6 +403,102 @@ class InvxSmsModule : Module() {
       }
     }
     return ""
+  }
+
+  private fun listMmsParts(messageId: String): List<Map<String, Any?>> {
+    val state = permissionState()
+    if (state["readGranted"] != true) return emptyList()
+    if (!messageId.matches(Regex("^[0-9]+$"))) return emptyList()
+    val mmsId = messageId.toLongOrNull() ?: return emptyList()
+    val out = mutableListOf<Map<String, Any?>>()
+    val uri =
+      Telephony.Mms.CONTENT_URI.buildUpon()
+        .appendPath(mmsId.toString())
+        .appendPath("part")
+        .build()
+    context().contentResolver.query(
+      uri,
+      arrayOf(
+        Telephony.Mms.Part._ID,
+        Telephony.Mms.Part.CONTENT_TYPE,
+        Telephony.Mms.Part.NAME,
+      ),
+      null,
+      null,
+      null,
+    )?.use { cursor ->
+      val idIdx = cursor.getColumnIndex(Telephony.Mms.Part._ID)
+      val typeIdx = cursor.getColumnIndex(Telephony.Mms.Part.CONTENT_TYPE)
+      val nameIdx = cursor.getColumnIndex(Telephony.Mms.Part.NAME)
+      while (cursor.moveToNext()) {
+        val partId = if (idIdx >= 0) cursor.getLong(idIdx) else 0L
+        val type = if (typeIdx >= 0) cursor.getString(typeIdx) ?: "" else ""
+        if (partId <= 0L || !isMmsAttachmentType(type)) continue
+        val rawName =
+          (if (nameIdx >= 0) cursor.getString(nameIdx) else null)
+            ?: "part-$partId"
+        out.add(
+          mapOf(
+            "partId" to partId.toString(),
+            "name" to rawName.trim().ifEmpty { "part-$partId" },
+            "mimeType" to type,
+            "size" to 0,
+          ),
+        )
+        if (out.size >= 8) break
+      }
+    }
+    return out
+  }
+
+  private fun exportMmsPart(messageId: String, partId: String): Map<String, Any?> {
+    val state = permissionState()
+    if (state["readGranted"] != true) {
+      return mapOf("ok" to false, "error" to "READ_SMS denied")
+    }
+    if (!messageId.matches(Regex("^[0-9]+$")) || !partId.matches(Regex("^[0-9]+$"))) {
+      return mapOf("ok" to false, "error" to "bad mms id")
+    }
+    val parts = listMmsParts(messageId)
+    val match = parts.firstOrNull { it["partId"] == partId }
+      ?: return mapOf("ok" to false, "error" to "mms part gone")
+    val uri = ContentUris.withAppendedId(Uri.parse("content://mms/part"), partId.toLong())
+    val dir = File(context().cacheDir, "invx-sms")
+    if (!dir.exists() && !dir.mkdirs()) {
+      return mapOf("ok" to false, "error" to "cache unavailable")
+    }
+    val out = File(dir, "mms-$messageId-$partId")
+    return try {
+      context().contentResolver.openInputStream(uri)?.use { input ->
+        FileOutputStream(out).use { output ->
+          val buf = ByteArray(64 * 1024)
+          var total = 0L
+          while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > 100L * 1024L * 1024L) {
+              out.delete()
+              return mapOf("ok" to false, "error" to "mms part exceeds 100 MiB")
+            }
+            output.write(buf, 0, n)
+          }
+        }
+      } ?: return mapOf("ok" to false, "error" to "mms part unreadable")
+      mapOf(
+        "ok" to true,
+        "path" to out.absolutePath,
+        "name" to (match["name"] ?: "part-$partId"),
+        "mimeType" to (match["mimeType"] ?: "application/octet-stream"),
+        "size" to out.length(),
+      )
+    } catch (e: Exception) {
+      mapOf("ok" to false, "error" to (e.message ?: "export failed"))
+    }
+  }
+
+  private fun isMmsAttachmentType(type: String): Boolean {
+    return type.isNotEmpty() && type != "text/plain" && type != "application/smil"
   }
 
   private fun mmsAttachmentCount(mmsId: Long): Int {
