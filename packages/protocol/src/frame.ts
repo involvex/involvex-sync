@@ -15,6 +15,7 @@ import type {
   KeyboardReceiverMode,
   MessageBody,
   MessagePayload,
+  NotificationActionRef,
   RemoteShell,
   SecretKind,
   WireFrame,
@@ -25,6 +26,7 @@ import {
   MAX_KEYBOARD_TEXT_CHARS,
   MAX_NOTE_BODY_CHARS,
   MAX_NOTE_TITLE_CHARS,
+  MAX_NOTIFICATION_ACTION_LABEL_CHARS,
   MAX_NOTIFICATION_KEY_CHARS,
   MAX_NOTIFICATION_REPLY_CHARS,
   MAX_REMOTE_COMMAND_CHARS,
@@ -34,10 +36,12 @@ import {
   PROTOCOL_VERSION,
   clampBatteryPercent,
   isMediaControlAction,
+  isNotificationActionIndex,
   isPhoneControlAction,
   parseControlPercent,
   phoneControlNeedsPercent,
   sanitizeMediaState,
+  sanitizeNotificationActions,
   sanitizePhoneQuickState,
 } from "./types";
 import { normalizeRelativePath } from "./relativePath";
@@ -230,6 +234,7 @@ export function notificationMirrorBody(
     when?: number;
     notificationKey?: string;
     canReply?: boolean;
+    actions?: NotificationActionRef[];
   },
   to?: string,
 ): MessageBody {
@@ -237,6 +242,9 @@ export function notificationMirrorBody(
     ?.trim()
     .slice(0, MAX_NOTIFICATION_KEY_CHARS);
   const canReply = Boolean(note.canReply) && Boolean(notificationKey);
+  const actions = notificationKey
+    ? sanitizeNotificationActions(note.actions)
+    : [];
   return createMessageBody(
     from,
     {
@@ -247,6 +255,7 @@ export function notificationMirrorBody(
       when: note.when ?? Date.now(),
       ...(notificationKey ? { notificationKey } : {}),
       ...(canReply ? { canReply: true } : {}),
+      ...(actions.length > 0 ? { actions } : {}),
     },
     to,
   );
@@ -273,6 +282,91 @@ export function notificationReplyBody(
       type: "notification_reply",
       notificationKey,
       text,
+      ...(packageName ? { packageName } : {}),
+    },
+    to,
+  );
+}
+
+export function notificationActionBody(
+  from: string,
+  action: {
+    notificationKey: string;
+    actionIndex: number;
+    label: string;
+    packageName?: string;
+  },
+  to?: string,
+): MessageBody | null {
+  const notificationKey = action.notificationKey
+    .trim()
+    .slice(0, MAX_NOTIFICATION_KEY_CHARS);
+  const label = action.label
+    .trim()
+    .slice(0, MAX_NOTIFICATION_ACTION_LABEL_CHARS);
+  if (
+    !notificationKey ||
+    !label ||
+    !isNotificationActionIndex(action.actionIndex)
+  ) {
+    return null;
+  }
+  const packageName = action.packageName?.trim().slice(0, 200);
+  return createMessageBody(
+    from,
+    {
+      type: "notification_action",
+      notificationKey,
+      actionIndex: action.actionIndex,
+      label,
+      ...(packageName ? { packageName } : {}),
+    },
+    to,
+  );
+}
+
+export function notificationDismissBody(
+  from: string,
+  dismiss: {
+    notificationKey: string;
+    packageName?: string;
+  },
+  to?: string,
+): MessageBody | null {
+  const notificationKey = dismiss.notificationKey
+    .trim()
+    .slice(0, MAX_NOTIFICATION_KEY_CHARS);
+  if (!notificationKey) return null;
+  const packageName = dismiss.packageName?.trim().slice(0, 200);
+  return createMessageBody(
+    from,
+    {
+      type: "notification_dismiss",
+      notificationKey,
+      ...(packageName ? { packageName } : {}),
+    },
+    to,
+  );
+}
+
+export function notificationDismissedBody(
+  from: string,
+  dismissed: {
+    notificationKey: string;
+    packageName?: string;
+  },
+  to?: string,
+): MessageBody | null {
+  const notificationKey = dismissed.notificationKey
+    .trim()
+    .slice(0, MAX_NOTIFICATION_KEY_CHARS);
+  if (!notificationKey) return null;
+  const packageName = dismissed.packageName?.trim().slice(0, 200);
+  return createMessageBody(
+    from,
+    {
+      type: "notification_dismissed",
+      notificationKey,
       ...(packageName ? { packageName } : {}),
     },
     to,

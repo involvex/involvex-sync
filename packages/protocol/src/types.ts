@@ -32,6 +32,9 @@ export type MessageType =
   | "file_abort"
   | "notification_mirror"
   | "notification_reply"
+  | "notification_action"
+  | "notification_dismiss"
+  | "notification_dismissed"
   | "keyboard_text"
   | "keyboard_key"
   | "keyboard_status"
@@ -230,6 +233,21 @@ export const MAX_NOTIFICATION_KEY_CHARS = 256;
 /** Max characters for one `notification_reply` text. */
 export const MAX_NOTIFICATION_REPLY_CHARS = 500;
 
+/** Max non-reply action buttons mirrored with a notification. */
+export const MAX_NOTIFICATION_ACTIONS = 3;
+
+/** Max characters for one mirrored notification action label. */
+export const MAX_NOTIFICATION_ACTION_LABEL_CHARS = 40;
+
+/**
+ * One Android `Notification.Action` the desktop may invoke.
+ * `index` is the position in the original `Notification.actions` array.
+ */
+export type NotificationActionRef = {
+  index: number;
+  label: string;
+};
+
 /** Mirrored Android notification (title/body; optional reply metadata). */
 export type NotificationMirrorPayload = {
   type: "notification_mirror";
@@ -244,6 +262,11 @@ export type NotificationMirrorPayload = {
   notificationKey?: string;
   /** True when the notification exposes a RemoteInput reply action. */
   canReply?: boolean;
+  /**
+   * Non-reply action buttons. Emitted only with `notificationKey`.
+   * Older phones omit this field.
+   */
+  actions?: NotificationActionRef[];
 };
 
 /**
@@ -254,6 +277,39 @@ export type NotificationReplyPayload = {
   type: "notification_reply";
   notificationKey: string;
   text: string;
+  packageName?: string;
+};
+
+/**
+ * PC → phone: fire the mirrored action at `actionIndex`. `label` lets the
+ * phone refuse if the posted action changed. Honoured only when Mirror to
+ * PC is on.
+ */
+export type NotificationActionPayload = {
+  type: "notification_action";
+  notificationKey: string;
+  actionIndex: number;
+  label: string;
+  packageName?: string;
+};
+
+/**
+ * PC → phone: cancel the still-posted notification identified by
+ * `notificationKey`. Honoured only when Mirror to PC is on.
+ */
+export type NotificationDismissPayload = {
+  type: "notification_dismiss";
+  notificationKey: string;
+  packageName?: string;
+};
+
+/**
+ * Phone → desktop: the notification identified by `notificationKey` was
+ * removed on the phone (swipe, app cancel, or a prior PC dismiss).
+ */
+export type NotificationDismissedPayload = {
+  type: "notification_dismissed";
+  notificationKey: string;
   packageName?: string;
 };
 
@@ -675,6 +731,41 @@ export function clipMediaField(value: unknown, max: number): string {
   return value.trim().slice(0, max);
 }
 
+/** True when `index` is a non-negative integer under a sane action-list bound. */
+export function isNotificationActionIndex(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 31
+  );
+}
+
+/**
+ * Keep up to {@link MAX_NOTIFICATION_ACTIONS} unique action refs with a
+ * trimmed, capped label. Drops blanks, duplicate indices, and bad indices.
+ */
+export function sanitizeNotificationActions(
+  actions: unknown,
+): NotificationActionRef[] {
+  if (!Array.isArray(actions)) return [];
+  const out: NotificationActionRef[] = [];
+  const seen = new Set<number>();
+  for (const item of actions) {
+    if (out.length >= MAX_NOTIFICATION_ACTIONS) break;
+    if (!item || typeof item !== "object") continue;
+    const index = (item as { index?: unknown }).index;
+    const label = (item as { label?: unknown }).label;
+    if (!isNotificationActionIndex(index) || typeof label !== "string")
+      continue;
+    const trimmed = label.trim().slice(0, MAX_NOTIFICATION_ACTION_LABEL_CHARS);
+    if (!trimmed || seen.has(index)) continue;
+    seen.add(index);
+    out.push({ index, label: trimmed });
+  }
+  return out;
+}
+
 /** Clamp a media volume reading to an integer percent 0–100. */
 export function clampVolumePercent(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
@@ -749,6 +840,9 @@ export type MessagePayload =
   | FileAbortPayload
   | NotificationMirrorPayload
   | NotificationReplyPayload
+  | NotificationActionPayload
+  | NotificationDismissPayload
+  | NotificationDismissedPayload
   | KeyboardTextPayload
   | KeyboardKeyPayload
   | KeyboardStatusPayload
