@@ -182,7 +182,7 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - Local `desktop:build` loads gitignored `apps/desktop/src-tauri/updater.key` when `TAURI_SIGNING_PRIVATE_KEY` is unset (updater artifacts need the private key whenever the public key is configured).
 - Relay PairRoom must restore admitted sockets from WebSocket attachments after Durable Object hibernation; in-memory `sessions` alone is wiped on wake.
 - `device_status` (phone battery) must send only after a recent pong and ≤1/min per peer so offline relay queues are not filled; receivers drop samples older than ~2 minutes.
-- Notification replies reuse the Mirror to PC / Show phone notifications gates; `invx-notify` reply delivery needs a native rebuild.
+- Notification replies, action buttons, and dismiss sync reuse the Mirror to PC / Show phone notifications gates; `invx-notify` changes need a native rebuild. Desktop OTP **Copy code** stays local and must not enter shared clipboard history.
 - Media session control reuses the Notification Listener (`invx-notify`); phone **Media session control** and desktop **Show phone media** are separate opt-ins. Artwork stays off the wire. Native rebuild required.
 - Phone quick controls (`phone_control` / `phone_quick_state`) use a dedicated phone toggle (default off) and do not need Notification Listener access. DND/ringer need notification-policy access; brightness needs WRITE_SETTINGS. Native rebuild required.
 - Peer `label` / `color` are local display fields; routing still uses `deviceId`. Clipboard auto-sync rules (`invx.clipboard.rules`) may skip or route, never auto-open URLs.

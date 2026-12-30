@@ -71,29 +71,29 @@ Sources:
   ([raw](https://raw.githubusercontent.com/thtbee/nectarlink/main/README.md),
   [nectarlink.org](https://nectarlink.org))
 
-| Capability                              | involvex Sync              | KDE Connect                     | Phone Link                       | NectarLink                   | Next item           |
-| --------------------------------------- | -------------------------- | ------------------------------- | -------------------------------- | ---------------------------- | ------------------- |
-| Pairing, E2E frames, LAN + away path    | Have                       | Have                            | Have (account + Microsoft cloud) | Have                         | —                   |
-| Link share / handoff                    | Have (open URL)            | Have                            | Have (cross-device resume)       | Have (timestamp/maps)        | Later Handoff v2    |
-| Clipboard text/image + history          | Have                       | Have                            | Have                             | Have                         | —                   |
-| File / folder transfer                  | Have (no resume)           | Have                            | Have                             | Have (resume, Explorer)      | N7                  |
-| Find phone + battery                    | Have                       | Have                            | Partial                          | Have                         | —                   |
-| Notification mirror + reply             | Partial (reply only)       | Have                            | Have                             | Have (actions, dismiss, OTP) | N3                  |
-| Remote keyboard typing                  | Have                       | Partial                         | Partial                          | Have                         | —                   |
-| Remote shell (one-shot)                 | Have (opt-in)              | Have (commands)                 | Missing                          | Have                         | Later C1/C2         |
-| Screen view / local mirror              | Have (MJPEG LAN + scrcpy)  | Partial                         | Have (Phone screen)              | Have (120 fps + input)       | Research spike      |
-| Media session control                   | Missing                    | Have                            | Have                             | Have                         | N1                  |
-| Phone quick controls (torch/DND/volume) | Missing                    | Partial                         | Partial (DND/mute)               | Have                         | N2                  |
-| Camera photo / scan                     | Missing                    | Missing                         | Have (phone-as-camera)           | Have                         | N2b                 |
-| Photos browser + backup                 | Missing                    | Partial (file browse)           | Have                             | Have                         | N4                  |
-| Messages inbox                          | Missing                    | Partial (SMS via notifications) | Have                             | Have                         | N5                  |
-| Calls                                   | Missing                    | Missing                         | Have                             | Have                         | N6                  |
-| Timeline / activity log                 | Missing                    | Missing                         | Partial                          | Have                         | Later Timeline v1   |
-| Connection diagnostics                  | Partial (RTT)              | Partial                         | Partial                          | Have (Connection Doctor)     | Later Doctor        |
-| Two-way folder sync + conflicts         | Partial (one-way each way) | Missing                         | Missing                          | Have                         | Later two-way sync  |
-| PC-from-phone (lock, touchpad)          | Missing                    | Have                            | Missing                          | Have                         | Research spike      |
-| Per-app phone windows                   | Missing                    | Missing                         | Have (select OEMs)               | Have (elevated)              | Research spike      |
-| Webcam / mic / speaker / Deck           | Missing                    | Missing                         | Instant Hotspot / camera         | Have                         | Non-goal this round |
+| Capability                              | involvex Sync                | KDE Connect                     | Phone Link                       | NectarLink                   | Next item           |
+| --------------------------------------- | ---------------------------- | ------------------------------- | -------------------------------- | ---------------------------- | ------------------- |
+| Pairing, E2E frames, LAN + away path    | Have                         | Have                            | Have (account + Microsoft cloud) | Have                         | —                   |
+| Link share / handoff                    | Have (open URL)              | Have                            | Have (cross-device resume)       | Have (timestamp/maps)        | Later Handoff v2    |
+| Clipboard text/image + history          | Have                         | Have                            | Have                             | Have                         | —                   |
+| File / folder transfer                  | Have (no resume)             | Have                            | Have                             | Have (resume, Explorer)      | N7                  |
+| Find phone + battery                    | Have                         | Have                            | Partial                          | Have                         | —                   |
+| Notification mirror + reply             | Have (actions, dismiss, OTP) | Have                            | Have                             | Have (actions, dismiss, OTP) | —                   |
+| Remote keyboard typing                  | Have                         | Partial                         | Partial                          | Have                         | —                   |
+| Remote shell (one-shot)                 | Have (opt-in)                | Have (commands)                 | Missing                          | Have                         | Later C1/C2         |
+| Screen view / local mirror              | Have (MJPEG LAN + scrcpy)    | Partial                         | Have (Phone screen)              | Have (120 fps + input)       | Research spike      |
+| Media session control                   | Missing                      | Have                            | Have                             | Have                         | N1                  |
+| Phone quick controls (torch/DND/volume) | Missing                      | Partial                         | Partial (DND/mute)               | Have                         | N2                  |
+| Camera photo / scan                     | Missing                      | Missing                         | Have (phone-as-camera)           | Have                         | N2b                 |
+| Photos browser + backup                 | Missing                      | Partial (file browse)           | Have                             | Have                         | N4                  |
+| Messages inbox                          | Missing                      | Partial (SMS via notifications) | Have                             | Have                         | N5                  |
+| Calls                                   | Missing                      | Missing                         | Have                             | Have                         | N6                  |
+| Timeline / activity log                 | Missing                      | Missing                         | Partial                          | Have                         | Later Timeline v1   |
+| Connection diagnostics                  | Partial (RTT)                | Partial                         | Partial                          | Have (Connection Doctor)     | Later Doctor        |
+| Two-way folder sync + conflicts         | Partial (one-way each way)   | Missing                         | Missing                          | Have                         | Later two-way sync  |
+| PC-from-phone (lock, touchpad)          | Missing                      | Have                            | Missing                          | Have                         | Research spike      |
+| Per-app phone windows                   | Missing                      | Missing                         | Have (select OEMs)               | Have (elevated)              | Research spike      |
+| Webcam / mic / speaker / Deck           | Missing                      | Missing                         | Instant Hotspot / camera         | Have                         | Non-goal this round |
 
 ### Have or mostly have
 
@@ -108,8 +108,10 @@ Sources:
   from the PC, and PC media cannot be controlled from the phone.
 - **Phone quick controls (split from B3 → N2):** no torch, DND, ringer, volume,
   or brightness. involvex Sync currently has battery, find, and speak only.
-- **Notification actions (B5 follow-up → N3):** reply exists. Dismiss-sync,
-  action buttons, one-time-code Copy, and progress/Live-Update rendering do not.
+- **Notification actions (B5 follow-up → N3):** done. Action buttons,
+  bidirectional dismiss-sync, and one-time-code Copy ship with the same
+  Mirror-to-PC gates as reply. Progress/Live-Update rendering is still out of
+  scope.
 - **Photos (→ N4):** only manual file/folder sync. No MediaStore camera-roll
   browser, screenshots album, or dated photo-backup watcher.
 - **Transfers (C4 → N7):** `file_chunk` carries `index` only. Dropped large
@@ -354,7 +356,7 @@ tab and tray (`apps/desktop/src/App.tsx`). `isync phone torch|dnd|volume` via
 a new `control.rs` route. Text-sized, relay-safe. Native rebuild. Denied
 permission must fail closed with an actionable status, not a silent no-op.
 
-### N3. Notification actions, dismiss sync, OTP copy — **M**
+### N3. Notification actions, dismiss sync, OTP copy — **M** — done
 
 Reply already exists (`notification_reply`, B5). Extend `notification_mirror`
 with optional `actions[]` (`id` / `label` / `kind` including reply, dismiss,
@@ -466,7 +468,7 @@ Completed A1–A6, B1, B2, B5, C3, and C5 are omitted here; they remain in Done.
 | ----- | --------------------------- | ------ | -------------------------------- | --------------------- |
 | 1     | N1 Media session control    | M/L    | invx-notify / session fan-out    | yes                   |
 | 2     | N2 Phone quick controls     | M      | speak_text opt-in, camera module | yes                   |
-| 3     | N3 Notification actions     | M      | notification_reply + invx-notify | yes                   |
+| 3     | N3 Notification actions     | done   | notification_reply + invx-notify | yes                   |
 | 4     | N4 Photos browser + backup  | L      | file_* + folder-sync ledger      | list/status only      |
 | 5     | N5 Messages inbox v1        | L      | notification reply path          | yes                   |
 | 6     | N6 Calls v1 + Telecom spike | L      | notifications + phone intents    | yes                   |

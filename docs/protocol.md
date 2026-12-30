@@ -19,7 +19,8 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `termux_open_url`, `termux_clipboard_set` (legacy — receive-only; prefer
 `remote_command` + `shell: "termux"`), `file_transfer`, `file_offer`,
 `file_chunk`, `file_ack`, `file_done`, `file_abort`, `notification_mirror`,
-`notification_reply`, `keyboard_text`, `keyboard_key`, `keyboard_status`,
+`notification_reply`, `notification_action`, `notification_dismiss`,
+`notification_dismissed`, `keyboard_text`, `keyboard_key`, `keyboard_status`,
 `find_phone`, `speak_text`, `remote_command`, `remote_command_result`,
 `adb_screencap_request`,
 `screen_stream`, `note_upsert`, `note_delete`, `secret_upsert`,
@@ -90,7 +91,12 @@ use this payload.
 `packageName` and `when`. Newer phones may also send `notificationKey`
 (StatusBarNotification key, ≤ `MAX_NOTIFICATION_KEY_CHARS` = 256) and
 `canReply: true` when the posted notification has a RemoteInput reply
-action. Older peers omit those fields and still toast as before.
+action. Newer phones may also send `actions[]` (≤ `MAX_NOTIFICATION_ACTIONS`
+= 3) of `{ index, label }` where `index` is the original
+`Notification.actions` position and `label` is ≤
+`MAX_NOTIFICATION_ACTION_LABEL_CHARS` = 40. `actions` is emitted only with
+`notificationKey`. Reply actions stay on `canReply`; they are not listed in
+`actions`. Older peers omit those fields and still toast as before.
 
 `notification_reply`: PC → phone. `{ notificationKey, text, packageName? }`
 with `MAX_NOTIFICATION_REPLY_CHARS` = 500. Empty key or text is dropped.
@@ -98,6 +104,26 @@ The phone honours the frame only when **Mirror to PC** is on, looks up the
 still-posted notification by key, and delivers the reply through the
 existing `NotificationListenerService`. Missing or expired reply actions
 fail closed; the desktop does not retry.
+
+`notification_action`: PC → phone. `{ notificationKey, actionIndex, label,
+packageName? }`. Empty key or label, or an out-of-range index, is dropped.
+The phone honours the frame only when **Mirror to PC** is on, re-resolves
+the still-posted notification by key, and fires the action only when the
+current label still matches. Ongoing notifications, missing intents, and
+label mismatches fail closed.
+
+`notification_dismiss`: PC → phone. `{ notificationKey, packageName? }`.
+Same Mirror-to-PC gate. The phone cancels the still-posted notification.
+Ongoing notifications fail closed.
+
+`notification_dismissed`: phone → desktop. `{ notificationKey, packageName? }`.
+Sent when a mirrored notification is removed on the phone (swipe, app
+cancel, or a prior PC dismiss). Desktop drops the matching row. The
+removal is idempotent; desktop does not reply on the wire.
+
+OTP **Copy code** is desktop-local: a regex extracts a 4–8 digit code from
+the mirrored title/body and writes it to the OS clipboard. The code is not
+a wire field and is not stored in shared clipboard history.
 
 `adb_screencap_request`: phone → PC asks for a local `adb screencap`. Desktop
 honours it only when Settings → “Allow phone to request ADB screenshot” is on

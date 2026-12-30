@@ -11,6 +11,9 @@ import {
   phoneControlBody,
   phoneQuickStateBody,
   speakTextBody,
+  notificationActionBody,
+  notificationDismissBody,
+  notificationDismissedBody,
   notificationMirrorBody,
   notificationReplyBody,
   fileOfferBody,
@@ -23,6 +26,8 @@ import {
   DEVICE_STATUS_MAX_AGE_MS,
   MAX_CLIPBOARD_HISTORY_TEXT_CHARS,
   MAX_SPEAK_TEXT_CHARS,
+  MAX_NOTIFICATION_ACTION_LABEL_CHARS,
+  MAX_NOTIFICATION_ACTIONS,
   MAX_NOTIFICATION_KEY_CHARS,
   MAX_NOTIFICATION_REPLY_CHARS,
   clampBatteryPercent,
@@ -30,9 +35,11 @@ import {
   isFreshMediaState,
   isFreshPhoneQuickState,
   isMediaControlAction,
+  isNotificationActionIndex,
   isPhoneControlAction,
   parseControlPercent,
   sanitizeMediaState,
+  sanitizeNotificationActions,
   sanitizePhoneQuickState,
   MAX_MEDIA_FIELD_CHARS,
 } from "./types";
@@ -357,6 +364,35 @@ describe("notification payloads", () => {
     });
     expect(missingKey.payload).not.toHaveProperty("canReply");
     expect(missingKey.payload).not.toHaveProperty("notificationKey");
+
+    const withActions = notificationMirrorBody("phone", {
+      title: "Ada",
+      body: "hello",
+      notificationKey: "k1",
+      actions: [
+        { index: 1, label: "  Mark read  " },
+        { index: 0, label: "" },
+        { index: 2, label: "Mute" },
+        { index: 1, label: "Duplicate" },
+        { index: 3, label: "Archive" },
+      ],
+    });
+    expect(withActions.payload).toMatchObject({
+      type: "notification_mirror",
+      notificationKey: "k1",
+      actions: [
+        { index: 1, label: "Mark read" },
+        { index: 2, label: "Mute" },
+        { index: 3, label: "Archive" },
+      ],
+    });
+
+    const actionsWithoutKey = notificationMirrorBody("phone", {
+      title: "Ada",
+      body: "hello",
+      actions: [{ index: 0, label: "Open" }],
+    });
+    expect(actionsWithoutKey.payload).not.toHaveProperty("actions");
   });
 
   test("notificationReplyBody trims, caps, and rejects empty", () => {
@@ -391,6 +427,102 @@ describe("notification payloads", () => {
       notificationKey: "k".repeat(MAX_NOTIFICATION_KEY_CHARS),
       text: "a".repeat(MAX_NOTIFICATION_REPLY_CHARS),
     });
+  });
+
+  test("sanitizeNotificationActions caps count, labels, and unique indices", () => {
+    expect(sanitizeNotificationActions(null)).toEqual([]);
+    expect(isNotificationActionIndex(0)).toBe(true);
+    expect(isNotificationActionIndex(32)).toBe(false);
+    expect(isNotificationActionIndex(1.5)).toBe(false);
+    const cleaned = sanitizeNotificationActions([
+      { index: 0, label: " Open " },
+      { index: -1, label: "Bad" },
+      { index: 1, label: "L".repeat(MAX_NOTIFICATION_ACTION_LABEL_CHARS + 8) },
+      { index: 0, label: "Again" },
+      { index: 2, label: "Mute" },
+      { index: 3, label: "Extra" },
+    ]);
+    expect(cleaned).toHaveLength(MAX_NOTIFICATION_ACTIONS);
+    expect(cleaned[0]).toEqual({ index: 0, label: "Open" });
+    expect(cleaned[1]?.label).toHaveLength(MAX_NOTIFICATION_ACTION_LABEL_CHARS);
+    expect(cleaned[2]).toEqual({ index: 2, label: "Mute" });
+  });
+
+  test("notificationActionBody trims, caps, and rejects empty", () => {
+    const body = notificationActionBody("desktop", {
+      notificationKey: "  key-1  ",
+      actionIndex: 1,
+      label: "  Mark read  ",
+      packageName: "com.example.chat",
+    });
+    expect(body?.payload).toEqual({
+      type: "notification_action",
+      notificationKey: "key-1",
+      actionIndex: 1,
+      label: "Mark read",
+      packageName: "com.example.chat",
+    });
+    expect(
+      notificationActionBody("desktop", {
+        notificationKey: "key-1",
+        actionIndex: 0,
+        label: "  ",
+      }),
+    ).toBeNull();
+    expect(
+      notificationActionBody("desktop", {
+        notificationKey: "  ",
+        actionIndex: 0,
+        label: "Open",
+      }),
+    ).toBeNull();
+    expect(
+      notificationActionBody("desktop", {
+        notificationKey: "key-1",
+        actionIndex: 40,
+        label: "Open",
+      }),
+    ).toBeNull();
+    const longLabel = notificationActionBody("desktop", {
+      notificationKey: "key-1",
+      actionIndex: 0,
+      label: "A".repeat(MAX_NOTIFICATION_ACTION_LABEL_CHARS + 12),
+    });
+    expect(longLabel?.payload).toEqual({
+      type: "notification_action",
+      notificationKey: "key-1",
+      actionIndex: 0,
+      label: "A".repeat(MAX_NOTIFICATION_ACTION_LABEL_CHARS),
+    });
+  });
+
+  test("notificationDismissBody and notificationDismissedBody require a key", () => {
+    expect(
+      notificationDismissBody("desktop", {
+        notificationKey: "  k1  ",
+        packageName: "com.example.chat",
+      })?.payload,
+    ).toEqual({
+      type: "notification_dismiss",
+      notificationKey: "k1",
+      packageName: "com.example.chat",
+    });
+    expect(
+      notificationDismissBody("desktop", { notificationKey: "  " }),
+    ).toBeNull();
+    expect(
+      notificationDismissedBody("phone", {
+        notificationKey: "k1",
+        packageName: "com.example.chat",
+      })?.payload,
+    ).toEqual({
+      type: "notification_dismissed",
+      notificationKey: "k1",
+      packageName: "com.example.chat",
+    });
+    expect(
+      notificationDismissedBody("phone", { notificationKey: "" }),
+    ).toBeNull();
   });
 });
 

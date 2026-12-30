@@ -1272,6 +1272,10 @@ a:focus-visible {
   white-space: pre-wrap;
 }
 
+.notif-actions {
+  flex-wrap: wrap;
+}
+
 .lights {
   display: flex;
   flex-wrap: wrap;

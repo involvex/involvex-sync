@@ -249,6 +249,29 @@ class InvxNotifyListenerService : NotificationListenerService() {
       return inputs.any { it.allowFreeFormInput }
     }
 
+    /**
+     * Non-reply actions with their original [Notification.actions] index,
+     * capped at three. Reply actions stay on the RemoteInput path.
+     */
+    fun collectMirrorActions(notification: Notification): List<Map<String, Any?>> {
+      val actions = notification.actions ?: return emptyList()
+      val out = mutableListOf<Map<String, Any?>>()
+      for (index in actions.indices) {
+        if (out.size >= 3) break
+        val action = actions[index]
+        if (hasFreeFormReply(action)) continue
+        val label = action.title?.toString()?.trim().orEmpty()
+        if (label.isEmpty()) continue
+        out.add(
+          mapOf(
+            "index" to index,
+            "label" to label.take(40),
+          ),
+        )
+      }
+      return out
+    }
+
     private fun metadataText(metadata: MediaMetadata?, key: String): String {
       return metadata?.getString(key)?.trim().orEmpty()
     }
@@ -304,6 +327,12 @@ class InvxNotifyListenerService : NotificationListenerService() {
 
     val notificationKey = sbn.key
     val canReply = findReplyAction(sbn.notification) != null && !notificationKey.isNullOrBlank()
+    val actions =
+      if (!notificationKey.isNullOrBlank()) {
+        collectMirrorActions(sbn.notification)
+      } else {
+        emptyList()
+      }
 
     InvxNotifyBridge.onNotification?.invoke(
       mapOf(
@@ -313,6 +342,22 @@ class InvxNotifyListenerService : NotificationListenerService() {
         "when" to (sbn.notification.`when`.takeIf { it > 0 } ?: now),
         "notificationKey" to notificationKey,
         "canReply" to canReply,
+        "actions" to actions,
+      ),
+    )
+  }
+
+  override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+    if (sbn == null) return
+    if (!InvxNotifyBridge.isMirrorEnabled(applicationContext)) return
+    if (sbn.packageName == InvxNotifyBridge.OWN_PACKAGE) return
+    if (sbn.isOngoing) return
+    val notificationKey = sbn.key
+    if (notificationKey.isNullOrBlank()) return
+    InvxNotifyBridge.onNotificationRemoved?.invoke(
+      mapOf(
+        "notificationKey" to notificationKey,
+        "packageName" to sbn.packageName,
       ),
     )
   }
@@ -344,6 +389,59 @@ class InvxNotifyListenerService : NotificationListenerService() {
       true to "ok"
     } catch (_: PendingIntent.CanceledException) {
       false to "reply action expired"
+    }
+  }
+
+  fun actOnNotification(
+    notificationKey: String,
+    actionIndex: Int,
+    label: String,
+  ): Pair<Boolean, String> {
+    if (!InvxNotifyBridge.isMirrorEnabled(applicationContext)) {
+      return false to "mirror disabled"
+    }
+    val trimmedLabel = label.trim()
+    if (trimmedLabel.isEmpty()) return false to "empty action"
+    val sbn =
+      try {
+        activeNotifications?.firstOrNull { it.key == notificationKey }
+      } catch (_: SecurityException) {
+        null
+      } ?: return false to "notification gone"
+    if (sbn.isOngoing) return false to "ongoing notification"
+    val actions = sbn.notification.actions ?: return false to "action missing"
+    if (actionIndex < 0 || actionIndex >= actions.size) {
+      return false to "action missing"
+    }
+    val action = actions[actionIndex]
+    if (hasFreeFormReply(action)) return false to "reply action"
+    val currentLabel = action.title?.toString()?.trim().orEmpty()
+    if (currentLabel.take(40) != trimmedLabel) return false to "action changed"
+    val pending = action.actionIntent ?: return false to "action expired"
+    return try {
+      pending.send()
+      true to "ok"
+    } catch (_: PendingIntent.CanceledException) {
+      false to "action expired"
+    }
+  }
+
+  fun dismissNotification(notificationKey: String): Pair<Boolean, String> {
+    if (!InvxNotifyBridge.isMirrorEnabled(applicationContext)) {
+      return false to "mirror disabled"
+    }
+    val sbn =
+      try {
+        activeNotifications?.firstOrNull { it.key == notificationKey }
+      } catch (_: SecurityException) {
+        null
+      } ?: return false to "notification gone"
+    if (sbn.isOngoing) return false to "ongoing notification"
+    return try {
+      cancelNotification(notificationKey)
+      true to "ok"
+    } catch (_: Exception) {
+      false to "dismiss failed"
     }
   }
 

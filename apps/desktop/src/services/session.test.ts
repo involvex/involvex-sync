@@ -150,7 +150,12 @@ function harness(
         when: number;
         notificationKey?: string;
         canReply?: boolean;
+        actions?: Array<{ index: number; label: string }>;
       },
+      from: string,
+    ) => void;
+    onNotificationDismissed: (
+      dismissed: { notificationKey: string; packageName?: string },
       from: string,
     ) => void;
   }>,
@@ -173,6 +178,9 @@ function harness(
       : {}),
     ...(extras?.onNotificationMirror
       ? { onNotificationMirror: extras.onNotificationMirror }
+      : {}),
+    ...(extras?.onNotificationDismissed
+      ? { onNotificationDismissed: extras.onNotificationDismissed }
       : {}),
   });
   return { session, logs, clips, desk };
@@ -517,6 +525,186 @@ describe("SyncSession peer routing", () => {
       packageName: "com.example.chat",
     });
     expect(opened.body.to).toBe(a.deviceId);
+  });
+
+  test("forwards sanitized notification_mirror actions to the handler", async () => {
+    const mirrored: Array<{
+      title: string;
+      actions?: Array<{ index: number; label: string }>;
+    }> = [];
+    const { session, desk } = harness({
+      onNotificationMirror: (note) => {
+        mirrored.push({ title: note.title, actions: note.actions });
+      },
+    });
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone")]);
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "notif-actions",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "notification_mirror" as const,
+              title: "Ada",
+              body: "hello",
+              when: 1,
+              notificationKey: "k1",
+              actions: [
+                { index: 1, label: " Mark read " },
+                { index: 2, label: "Mute" },
+              ],
+            },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(mirrored).toEqual([
+      {
+        title: "Ada",
+        actions: [
+          { index: 1, label: "Mark read" },
+          { index: 2, label: "Mute" },
+        ],
+      },
+    ]);
+  });
+
+  test("forwards notification_dismissed to the handler", async () => {
+    const dismissed: Array<{ notificationKey: string; from: string }> = [];
+    const { session, desk } = harness({
+      onNotificationDismissed: (note, from) => {
+        dismissed.push({ notificationKey: note.notificationKey, from });
+      },
+    });
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone")]);
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "notif-gone",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "notification_dismissed" as const,
+              notificationKey: "k1",
+              packageName: "com.example.chat",
+            },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(dismissed).toEqual([{ notificationKey: "k1", from: a.deviceId }]);
+  });
+
+  test("drops inbound notification_action and notification_dismiss", async () => {
+    const { session, desk, logs } = harness();
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone")]);
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "notif-act",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "notification_action" as const,
+              notificationKey: "k1",
+              actionIndex: 0,
+              label: "Open",
+            },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "notif-dis",
+            from: a.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "notification_dismiss" as const,
+              notificationKey: "k1",
+            },
+          },
+          a,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(logs).toContain("drop: notification_action is phone-only");
+    expect(logs).toContain("drop: notification_dismiss is phone-only");
+  });
+
+  test("sends notification_action and notification_dismiss to the originator", async () => {
+    const { session, desk } = harness();
+    const a = generateDeviceKeys();
+    session.setPeers([peer(a, "Phone")]);
+    session.setActivePeer(a.deviceId);
+    await identifyOn(session, a, desk, 9);
+    await session.sendNotificationAction(
+      {
+        notificationKey: "k1",
+        actionIndex: 1,
+        label: "Mark read",
+        packageName: "com.example.chat",
+      },
+      a.deviceId,
+    );
+    expect(sent).toHaveLength(1);
+    const actionFrame = parseFrame(sent[0]?.message ?? "");
+    expect(actionFrame).not.toBeNull();
+    if (!actionFrame) return;
+    const openedAction = decryptFrame(actionFrame, a, peerKeys(desk));
+    expect(openedAction.ok).toBe(true);
+    if (!openedAction.ok) return;
+    expect(openedAction.body.payload).toEqual({
+      type: "notification_action",
+      notificationKey: "k1",
+      actionIndex: 1,
+      label: "Mark read",
+      packageName: "com.example.chat",
+    });
+    expect(openedAction.body.to).toBe(a.deviceId);
+
+    sent.length = 0;
+    await session.sendNotificationDismiss(
+      { notificationKey: "k1", packageName: "com.example.chat" },
+      a.deviceId,
+    );
+    expect(sent).toHaveLength(1);
+    const dismissFrame = parseFrame(sent[0]?.message ?? "");
+    expect(dismissFrame).not.toBeNull();
+    if (!dismissFrame) return;
+    const openedDismiss = decryptFrame(dismissFrame, a, peerKeys(desk));
+    expect(openedDismiss.ok).toBe(true);
+    if (!openedDismiss.ok) return;
+    expect(openedDismiss.body.payload).toEqual({
+      type: "notification_dismiss",
+      notificationKey: "k1",
+      packageName: "com.example.chat",
+    });
+    expect(openedDismiss.body.to).toBe(a.deviceId);
   });
 
   test("seals outbound frames for the active peer only", async () => {

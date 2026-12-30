@@ -25,6 +25,9 @@ object InvxNotifyBridge {
   var onNotification: ((Map<String, Any?>) -> Unit)? = null
 
   @Volatile
+  var onNotificationRemoved: ((Map<String, Any?>) -> Unit)? = null
+
+  @Volatile
   var onMediaState: ((Map<String, Any?>) -> Unit)? = null
 
   @Volatile
