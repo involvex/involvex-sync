@@ -27,6 +27,10 @@ import {
   setPhoneControlEnabled,
 } from "../../modules/invx-notify/src";
 import {
+  getPhotoPermissionState,
+  requestPhotoPermission,
+} from "../../modules/invx-photos/src";
+import {
   parseClipboardHistoryMax,
   parseRelayFileBytesPerSec,
   RELAY_FILE_RATE_PRESETS,
@@ -443,6 +447,72 @@ export function SettingsScreen({ onBack }: Props) {
               </Text>
             </Pressable>
           ) : null}
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Share photos with PC</Text>
+              <Text style={styles.mono}>
+                Let the PC browse this phone camera roll. Needs photo access.
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.photosEnabled}
+              accessibilityLabel="Share photos with PC"
+              onValueChange={(next) => {
+                void (async () => {
+                  if (next) {
+                    const perm = await requestPhotoPermission();
+                    if (!perm.granted) {
+                      log("photo access denied");
+                      return;
+                    }
+                  }
+                  const saved = await saveAppSettings({
+                    photosEnabled: next,
+                    photoBackupEnabled: next
+                      ? appSettings.photoBackupEnabled
+                      : false,
+                  });
+                  setAppSettings(saved);
+                  log(next ? "photos on" : "photos off");
+                })();
+              }}
+            />
+          </View>
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Photo backup to PC</Text>
+              <Text style={styles.mono}>
+                Allow the PC to copy new camera-roll photos. Never deletes.
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.photoBackupEnabled}
+              accessibilityLabel="Photo backup to PC"
+              onValueChange={(next) => {
+                void (async () => {
+                  if (next && !appSettings.photosEnabled) {
+                    log("enable Share photos first");
+                    return;
+                  }
+                  if (next) {
+                    const perm = await getPhotoPermissionState();
+                    if (!perm.granted) {
+                      const asked = await requestPhotoPermission();
+                      if (!asked.granted) {
+                        log("photo access denied");
+                        return;
+                      }
+                    }
+                  }
+                  const saved = await saveAppSettings({
+                    photoBackupEnabled: next,
+                  });
+                  setAppSettings(saved);
+                  log(next ? "photo backup on" : "photo backup off");
+                })();
+              }}
+            />
+          </View>
           {appSettings.phoneQuickControlsEnabled && !writeSettingsGranted ? (
             <Pressable
               style={styles.linkBtn}

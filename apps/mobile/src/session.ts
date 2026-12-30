@@ -24,7 +24,9 @@ import {
   FILE_TRANSFER_RESUME_TTL_MS,
   ChunkAssembler,
   assertClipboardImageSize,
-  assertSendableSize,
+  assertPurposeSize,
+  filePurposeUsesLanOnly,
+  normalizeFileTransferPurpose,
   buildPairConfirm,
   buildPairRequest,
   buildRelayHello,
@@ -43,8 +45,15 @@ import {
   isPhoneControlAction,
   mediaStateBody,
   phoneQuickStateBody,
+  photoListBody,
+  photoStatusBody,
   sanitizeMediaState,
   sanitizePhoneQuickState,
+  sanitizePhotoFetch,
+  sanitizePhotoListRequest,
+  type FileTransferPurpose,
+  type PhotoFetchPayload,
+  type PhotoListRequestPayload,
   type MediaControlAction,
   type MediaStateFields,
   type PhoneControlAction,
@@ -181,7 +190,16 @@ export type SessionHandlers = {
       dataBase64: string;
       size: number;
       relativePath?: string;
+      purpose?: FileTransferPurpose;
     },
+    from: string,
+  ) => void | Promise<void>;
+  onPhotoListRequest?: (
+    request: PhotoListRequestPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onPhotoFetch?: (
+    fetch: PhotoFetchPayload,
     from: string,
   ) => void | Promise<void>;
   onKeyboardText?: (text: string) => void | Promise<void>;
@@ -1052,6 +1070,7 @@ export class MobileSession {
             ...(payload.relativePath
               ? { relativePath: payload.relativePath }
               : {}),
+            purpose: normalizeFileTransferPurpose(payload.purpose),
           },
           body.from,
         );
@@ -1181,6 +1200,7 @@ export class MobileSession {
               dataBase64: toBase64(data),
               size: asm.size,
               ...(asm.relativePath ? { relativePath: asm.relativePath } : {}),
+              purpose: asm.purpose,
             },
             body.from,
           );
@@ -1253,6 +1273,28 @@ export class MobileSession {
       }
       case "phone_quick_state":
         this.handlers.onLog("recv phone_quick_state");
+        break;
+      case "photo_list_request": {
+        const clean = sanitizePhotoListRequest(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid photo_list_request");
+          break;
+        }
+        await this.handlers.onPhotoListRequest?.(clean, body.from);
+        break;
+      }
+      case "photo_fetch": {
+        const clean = sanitizePhotoFetch(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid photo_fetch");
+          break;
+        }
+        await this.handlers.onPhotoFetch?.(clean, body.from);
+        break;
+      }
+      case "photo_list":
+      case "photo_status":
+        this.handlers.onLog(`recv ${payload.type}`);
         break;
       case "notification_reply": {
         const notificationKey =
@@ -1718,7 +1760,7 @@ export class MobileSession {
     data?: Uint8Array;
     dataBase64?: string;
     size?: number;
-    purpose?: "file" | "clipboard";
+    purpose?: FileTransferPurpose;
     hash?: string;
     relativePath?: string;
   }): Promise<void> {
@@ -1726,17 +1768,13 @@ export class MobileSession {
     const data =
       file.data ?? (file.dataBase64 ? fromBase64(file.dataBase64) : null);
     if (!data) throw new Error("missing file bytes");
-    const purpose = file.purpose === "clipboard" ? "clipboard" : "file";
-    if (purpose === "clipboard") {
-      assertClipboardImageSize(data.byteLength);
-    } else {
-      assertSendableSize(data.byteLength);
-    }
+    const purpose = normalizeFileTransferPurpose(file.purpose);
+    assertPurposeSize(purpose, data.byteLength);
     const hash = file.hash ?? hashBytes(data);
     const relativePath =
       purpose === "clipboard" ? undefined : file.relativePath;
     const targetId = this.peer.deviceId;
-    const lanOnly = purpose === "file" && this.filePolicy.lanOnly;
+    const lanOnly = filePurposeUsesLanOnly(purpose) && this.filePolicy.lanOnly;
     if (lanOnly && this.peerPath(targetId) !== "lan") {
       throw new Error("LAN only for files");
     }
@@ -1749,7 +1787,7 @@ export class MobileSession {
             mimeType: file.mimeType,
             dataBase64: toBase64(data),
             size: data.byteLength,
-            purpose: purpose === "clipboard" ? "clipboard" : undefined,
+            purpose: purpose === "file" ? undefined : purpose,
             hash: purpose === "clipboard" ? hash : file.hash,
             relativePath,
           },
@@ -1804,7 +1842,7 @@ export class MobileSession {
                 mimeType: file.mimeType,
                 size: data.byteLength,
                 totalChunks,
-                purpose: purpose === "clipboard" ? "clipboard" : undefined,
+                purpose: purpose === "file" ? undefined : purpose,
                 hash,
                 relativePath,
                 offset: offerOffset,
@@ -1924,6 +1962,35 @@ export class MobileSession {
       this.outboundAcks.delete(transferId);
       this.outboundChunkCounts.delete(transferId);
     }
+  }
+
+  sendPhotoList(
+    list: Parameters<typeof photoListBody>[1],
+    toDeviceId?: string,
+  ): void {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("not connected");
+    const body = photoListBody(this.local.deviceId, list, targetId);
+    if (!body) throw new Error("invalid photo list");
+    if (!this.sendFrameTo(targetId, body)) {
+      throw new Error("photo list peer offline");
+    }
+  }
+
+  sendPhotoStatus(status: {
+    enabled: boolean;
+    backupEnabled: boolean;
+    denied: boolean;
+    partial: boolean;
+    newestTakenAt?: number;
+    ts?: number;
+  }): void {
+    const body = photoStatusBody(this.local.deviceId, {
+      ...status,
+      ts: status.ts ?? Date.now(),
+    });
+    if (!body) return;
+    this.broadcastFrame(body);
   }
 
   /** Mirrored notifications are interesting to every host. */
