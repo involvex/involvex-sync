@@ -60,6 +60,7 @@ import {
   sanitizeMessageStatus,
   sanitizeMessageThread,
   sanitizeMessageThreadRequest,
+  sanitizeMessageMmsFetch,
 } from "./types";
 import { normalizeRelativePath } from "./relativePath";
 import {
@@ -1009,6 +1010,16 @@ export function messageSendResultBody(
   to?: string,
 ): MessageBody | null {
   const clean = sanitizeMessageSendResult(result);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function messageMmsFetchBody(
+  from: string,
+  fetch: { requestId: string; messageId: string },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeMessageMmsFetch(fetch);
   if (!clean) return null;
   return createMessageBody(from, clean, to);
 }

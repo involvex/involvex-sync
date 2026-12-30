@@ -5,12 +5,15 @@ import {
   MAX_MESSAGE_THREAD_PAGE,
   sanitizeMessageAddress,
   sanitizeMessageIncoming,
+  sanitizeMessageMmsFetch,
   sanitizeMessageSend,
   sanitizeMessageThread,
   sanitizeMessageThreadRequest,
+  mmsAttachmentRelativePath,
 } from "./types";
 import {
   messageIncomingBody,
+  messageMmsFetchBody,
   messageSendBody,
   messageThreadBody,
   messageThreadRequestBody,
@@ -163,5 +166,28 @@ describe("message helpers", () => {
       body: "reply",
     });
     expect(send?.payload.type).toBe("message_send");
+  });
+
+  test("mms fetch requires digit ids and builds a safe relative path", () => {
+    expect(
+      sanitizeMessageMmsFetch({ requestId: "mf-1", messageId: "44" }),
+    ).toEqual({
+      type: "message_mms_fetch",
+      requestId: "mf-1",
+      messageId: "44",
+    });
+    expect(
+      sanitizeMessageMmsFetch({ requestId: "mf-1", messageId: "../x" }),
+    ).toBeNull();
+    expect(
+      messageMmsFetchBody("desk", { requestId: "mf-2", messageId: "9" })
+        ?.payload,
+    ).toEqual({
+      type: "message_mms_fetch",
+      requestId: "mf-2",
+      messageId: "9",
+    });
+    expect(mmsAttachmentRelativePath("9", "../pic.jpg")).toBe("mms/9/_pic.jpg");
+    expect(mmsAttachmentRelativePath("9", "a/b.png")).toBe("mms/9/a_b.png");
   });
 });

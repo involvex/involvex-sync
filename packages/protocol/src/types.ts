@@ -66,7 +66,8 @@ export type MessageType =
   | "message_list_request"
   | "message_incoming"
   | "message_send"
-  | "message_send_result";
+  | "message_send_result"
+  | "message_mms_fetch";
 
 /** Max decoded file size for legacy single-shot base64 transfer (2 MiB). */
 export const MAX_FILE_TRANSFER_BYTES = 2 * 1024 * 1024;
@@ -94,7 +95,7 @@ export const MAX_FILE_ACK_BITMAP_CHARS = 512;
 
 /** Why a file_* payload was sent. Default / omit = normal file save. */
 export type FileTransferPurpose =
-  "file" | "clipboard" | "photo" | "photo_thumb" | "photo_backup";
+  "file" | "clipboard" | "photo" | "photo_thumb" | "photo_backup" | "mms";
 
 export const FILE_TRANSFER_PURPOSES: readonly FileTransferPurpose[] = [
   "file",
@@ -102,6 +103,7 @@ export const FILE_TRANSFER_PURPOSES: readonly FileTransferPurpose[] = [
   "photo",
   "photo_thumb",
   "photo_backup",
+  "mms",
 ] as const;
 
 export function isFileTransferPurpose(
@@ -1272,6 +1274,16 @@ export type MessageSendResultPayload = {
   error?: string;
 };
 
+/** Max MMS parts the phone will export for one `message_mms_fetch`. */
+export const MAX_MMS_ATTACHMENTS = 8;
+
+/** PC → phone. Phone answers with purpose-tagged `file_*` transfers. */
+export type MessageMmsFetchPayload = {
+  type: "message_mms_fetch";
+  requestId: string;
+  messageId: string;
+};
+
 export function isMessageKind(value: unknown): value is MessageKind {
   return (
     typeof value === "string" &&
@@ -1577,6 +1589,33 @@ export function sanitizeMessageSend(input: {
   };
 }
 
+export function sanitizeMessageMmsFetch(input: {
+  requestId?: unknown;
+  messageId?: unknown;
+}): MessageMmsFetchPayload | null {
+  const requestId = clipMessageField(
+    input.requestId,
+    MAX_MESSAGE_REQUEST_ID_CHARS,
+  );
+  const messageId = sanitizeMessageId(input.messageId);
+  if (!requestId || !messageId) return null;
+  return { type: "message_mms_fetch", requestId, messageId };
+}
+
+/** `mms/<messageId>/<safe-name>` under the PC incoming folder. Never walks upward. */
+export function mmsAttachmentRelativePath(
+  messageId: string,
+  name: string,
+): string {
+  const id = sanitizeMessageId(messageId) || "unknown";
+  const base = clipMessageField(name, 80)
+    .replace(/[\\/]+/g, "_")
+    .replace(/^\.+/, "")
+    .slice(0, 80);
+  const safe = base || "attachment.bin";
+  return `mms/${id}/${safe}`;
+}
+
 export function sanitizeMessageSendResult(input: {
   requestId?: unknown;
   ok?: unknown;
@@ -1646,7 +1685,8 @@ export type MessagePayload =
   | MessageListRequestPayload
   | MessageIncomingPayload
   | MessageSendPayload
-  | MessageSendResultPayload;
+  | MessageSendResultPayload
+  | MessageMmsFetchPayload;
 
 /** Cleartext body sealed inside the encrypted frame. */
 export type MessageBody = {

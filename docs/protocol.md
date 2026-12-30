@@ -29,7 +29,7 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `phone_control`, `phone_quick_state`, `photo_list_request`, `photo_list`,
 `photo_fetch`, `photo_status`, `message_status`, `message_thread_request`,
 `message_thread`, `message_list_request`, `message_incoming`, `message_send`,
-`message_send_result`.
+`message_send_result`, `message_mms_fetch`.
 
 Chunked files: soft cap 100 MiB, ~64 KiB decoded chunks, `sha256` on
 `file_done`. Legacy `file_transfer` remains for ≤2 MiB.
@@ -162,10 +162,16 @@ Limit is capped at `MAX_MESSAGE_LIST_PAGE` (12).
 `message_incoming`: phone → PC. A live inbound SMS omits `requestId` and
 carries one item. A list reply includes `requestId`, `threadId`, `messages[]`,
 and `total`. Bodies are capped at `MAX_MESSAGE_BODY_CHARS` (500). MMS
-`attachmentCount` is metadata only. Attachment bytes are not fetched in v1.
+`attachmentCount` is metadata; bytes travel later on existing `file_*` frames.
 Chat apps (WhatsApp/Telegram/Signal) are **not** read from their
 databases — they surface as mirrored notifications and reply via
 `notification_reply`.
+
+`message_mms_fetch`: PC → phone. `{ requestId, messageId }`. The phone
+exports up to `MAX_MMS_ATTACHMENTS` (8) non-text parts and replies on
+existing `file_*` frames with purpose `mms` and `relativePath`
+`mms/<messageId>/<name>`. Large attachments prefer LAN and follow the file
+LAN-only / relay rate policy. No new image or media payload.
 
 `message_send`: PC → phone. `{ requestId, address, body, threadId? }`.
 `address` must be a phone number. Empty body is dropped. Honoured only when
