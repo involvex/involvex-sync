@@ -3,8 +3,10 @@ import {
   type DeviceType,
   type KeyboardKeyId,
   DEFAULT_PORT,
+  MAX_NOTIFICATION_ACTION_LABEL_CHARS,
   MAX_NOTIFICATION_KEY_CHARS,
   MAX_NOTIFICATION_REPLY_CHARS,
+  isNotificationActionIndex,
   LoopGuard,
   type ClipboardHistoryDeletePayload,
   type ClipboardHistoryUpsertPayload,
@@ -59,7 +61,9 @@ import {
   keyboardStatusBody,
   noteDeleteBody,
   noteUpsertBody,
+  notificationDismissedBody,
   notificationMirrorBody,
+  sanitizeNotificationActions,
   parseAllowedUrl,
   parseFrame,
   parsePairHandshake,
@@ -193,6 +197,22 @@ export type SessionHandlers = {
     reply: {
       notificationKey: string;
       text: string;
+      packageName?: string;
+    },
+    from: string,
+  ) => void | Promise<void>;
+  onNotificationAction?: (
+    action: {
+      notificationKey: string;
+      actionIndex: number;
+      label: string;
+      packageName?: string;
+    },
+    from: string,
+  ) => void | Promise<void>;
+  onNotificationDismiss?: (
+    dismiss: {
+      notificationKey: string;
       packageName?: string;
     },
     from: string,
@@ -1261,6 +1281,63 @@ export class MobileSession {
         );
         break;
       }
+      case "notification_action": {
+        const notificationKey =
+          typeof payload.notificationKey === "string"
+            ? payload.notificationKey
+                .trim()
+                .slice(0, MAX_NOTIFICATION_KEY_CHARS)
+            : "";
+        const label =
+          typeof payload.label === "string"
+            ? payload.label.trim().slice(0, MAX_NOTIFICATION_ACTION_LABEL_CHARS)
+            : "";
+        if (
+          !notificationKey ||
+          !label ||
+          !isNotificationActionIndex(payload.actionIndex)
+        ) {
+          this.handlers.onLog("drop: invalid notification_action");
+          break;
+        }
+        await this.handlers.onNotificationAction?.(
+          {
+            notificationKey,
+            actionIndex: payload.actionIndex,
+            label,
+            ...(typeof payload.packageName === "string" && payload.packageName
+              ? { packageName: payload.packageName }
+              : {}),
+          },
+          body.from,
+        );
+        break;
+      }
+      case "notification_dismiss": {
+        const notificationKey =
+          typeof payload.notificationKey === "string"
+            ? payload.notificationKey
+                .trim()
+                .slice(0, MAX_NOTIFICATION_KEY_CHARS)
+            : "";
+        if (!notificationKey) {
+          this.handlers.onLog("drop: invalid notification_dismiss");
+          break;
+        }
+        await this.handlers.onNotificationDismiss?.(
+          {
+            notificationKey,
+            ...(typeof payload.packageName === "string" && payload.packageName
+              ? { packageName: payload.packageName }
+              : {}),
+          },
+          body.from,
+        );
+        break;
+      }
+      case "notification_dismissed":
+        this.handlers.onLog("recv notification_dismissed");
+        break;
       case "remote_command": {
         await this.handlers.onRemoteCommand?.(
           {
@@ -1857,8 +1934,24 @@ export class MobileSession {
     when?: number;
     notificationKey?: string;
     canReply?: boolean;
+    actions?: Array<{ index: number; label: string }>;
   }): void {
-    this.broadcastFrame(notificationMirrorBody(this.local.deviceId, note));
+    this.broadcastFrame(
+      notificationMirrorBody(this.local.deviceId, {
+        ...note,
+        actions: sanitizeNotificationActions(note.actions),
+      }),
+    );
+  }
+
+  /** Phone swipe-away (or local cancel) so every host can drop the row. */
+  sendNotificationDismissed(dismissed: {
+    notificationKey: string;
+    packageName?: string;
+  }): void {
+    const body = notificationDismissedBody(this.local.deviceId, dismissed);
+    if (!body) return;
+    this.broadcastFrame(body);
   }
 
   /** Keyboard status must reach every host so each can unlock its tab. */

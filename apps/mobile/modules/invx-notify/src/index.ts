@@ -1,6 +1,11 @@
 import { Platform } from "react-native";
 import { requireNativeModule } from "expo";
 
+export type MirroredNotificationAction = {
+  index: number;
+  label: string;
+};
+
 export type MirroredNotification = {
   title: string;
   body: string;
@@ -8,6 +13,12 @@ export type MirroredNotification = {
   when: number;
   notificationKey?: string;
   canReply?: boolean;
+  actions?: MirroredNotificationAction[];
+};
+
+export type NotificationRemoved = {
+  notificationKey: string;
+  packageName?: string;
 };
 
 export type NotificationReplyResult = {
@@ -59,6 +70,14 @@ type InvxNotifyNative = {
     notificationKey: string,
     text: string,
   ): Promise<NotificationReplyResult>;
+  actOnNotification(
+    notificationKey: string,
+    actionIndex: number,
+    label: string,
+  ): Promise<NotificationReplyResult>;
+  dismissNotification(
+    notificationKey: string,
+  ): Promise<NotificationReplyResult>;
   isMediaEnabled(): Promise<boolean>;
   setMediaEnabled(enabled: boolean): Promise<boolean>;
   getMediaState(): Promise<PhoneMediaState>;
@@ -77,6 +96,10 @@ type InvxNotifyNative = {
   addListener(
     event: "onNotification",
     listener: (event: MirroredNotification) => void,
+  ): Subscription;
+  addListener(
+    event: "onNotificationRemoved",
+    listener: (event: NotificationRemoved) => void,
   ): Subscription;
   addListener(
     event: "onMediaState",
@@ -124,11 +147,38 @@ export async function replyToMirroredNotification(
   return native.replyToNotification(notificationKey, text);
 }
 
+export async function actOnMirroredNotification(
+  notificationKey: string,
+  actionIndex: number,
+  label: string,
+): Promise<NotificationReplyResult> {
+  if (Platform.OS !== "android" || !native?.actOnNotification) {
+    return { ok: false, error: "notify module unavailable" };
+  }
+  return native.actOnNotification(notificationKey, actionIndex, label);
+}
+
+export async function dismissMirroredNotification(
+  notificationKey: string,
+): Promise<NotificationReplyResult> {
+  if (Platform.OS !== "android" || !native?.dismissNotification) {
+    return { ok: false, error: "notify module unavailable" };
+  }
+  return native.dismissNotification(notificationKey);
+}
+
 export function addNotificationMirrorListener(
   listener: (note: MirroredNotification) => void,
 ): Subscription {
   if (!native?.addListener) return { remove: () => undefined };
   return native.addListener("onNotification", listener);
+}
+
+export function addNotificationRemovedListener(
+  listener: (note: NotificationRemoved) => void,
+): Subscription {
+  if (!native?.addListener) return { remove: () => undefined };
+  return native.addListener("onNotificationRemoved", listener);
 }
 
 export async function isMediaControlEnabled(): Promise<boolean> {

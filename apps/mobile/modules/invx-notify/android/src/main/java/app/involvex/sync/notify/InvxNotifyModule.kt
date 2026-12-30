@@ -12,11 +12,14 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class InvxNotifyModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("InvxNotify")
-    Events("onNotification", "onMediaState")
+    Events("onNotification", "onNotificationRemoved", "onMediaState")
 
     OnCreate {
       InvxNotifyBridge.onNotification = { payload ->
         sendEvent("onNotification", payload)
+      }
+      InvxNotifyBridge.onNotificationRemoved = { payload ->
+        sendEvent("onNotificationRemoved", payload)
       }
       InvxNotifyBridge.onMediaState = { payload ->
         sendEvent("onMediaState", payload)
@@ -25,6 +28,7 @@ class InvxNotifyModule : Module() {
 
     OnDestroy {
       InvxNotifyBridge.onNotification = null
+      InvxNotifyBridge.onNotificationRemoved = null
       InvxNotifyBridge.onMediaState = null
     }
 
@@ -162,6 +166,36 @@ class InvxNotifyModule : Module() {
       val listener = InvxNotifyBridge.listener
         ?: return@AsyncFunction mapOf("ok" to false, "error" to "listener not connected")
       val (ok, error) = listener.replyToNotification(notificationKey, text)
+      if (ok) {
+        mapOf("ok" to true)
+      } else {
+        mapOf("ok" to false, "error" to error)
+      }
+    }
+
+    AsyncFunction("actOnNotification") { notificationKey: String, actionIndex: Int, label: String ->
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      if (!InvxNotifyBridge.isMirrorEnabled(context)) {
+        return@AsyncFunction mapOf("ok" to false, "error" to "mirror disabled")
+      }
+      val listener = InvxNotifyBridge.listener
+        ?: return@AsyncFunction mapOf("ok" to false, "error" to "listener not connected")
+      val (ok, error) = listener.actOnNotification(notificationKey, actionIndex, label)
+      if (ok) {
+        mapOf("ok" to true)
+      } else {
+        mapOf("ok" to false, "error" to error)
+      }
+    }
+
+    AsyncFunction("dismissNotification") { notificationKey: String ->
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      if (!InvxNotifyBridge.isMirrorEnabled(context)) {
+        return@AsyncFunction mapOf("ok" to false, "error" to "mirror disabled")
+      }
+      val listener = InvxNotifyBridge.listener
+        ?: return@AsyncFunction mapOf("ok" to false, "error" to "listener not connected")
+      val (ok, error) = listener.dismissNotification(notificationKey)
       if (ok) {
         mapOf("ok" to true)
       } else {

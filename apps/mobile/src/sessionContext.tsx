@@ -75,10 +75,13 @@ import {
   type DiscoveredService,
 } from "../modules/invx-mdns/src";
 import {
+  actOnMirroredNotification,
   addMediaStateListener,
   addNotificationMirrorListener,
+  addNotificationRemovedListener,
   applyPhoneControl,
   controlPhoneMedia,
+  dismissMirroredNotification,
   getPhoneMediaState,
   getPhoneQuickState,
   isNotifyListenerGranted,
@@ -650,6 +653,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [log]);
 
   useEffect(() => {
+    const sub = addNotificationRemovedListener((note) => {
+      const s = sessionRef.current;
+      if (!s?.isOpen) return;
+      try {
+        s.sendNotificationDismissed(note);
+        log("notif dismissed on phone");
+      } catch (e) {
+        log(`notif dismissed failed: ${String(e)}`);
+      }
+    });
+    return () => sub.remove();
+  }, [log]);
+
+  useEffect(() => {
     const sub = addMediaStateListener((state) => {
       const s = sessionRef.current;
       if (!s?.isOpen) return;
@@ -1041,6 +1058,36 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return;
         }
         log(`notif reply failed: ${result.error ?? "unknown"}`);
+      },
+      onNotificationAction: async (action) => {
+        if (!(await isNotifyMirrorEnabled())) {
+          log("notif action denied");
+          return;
+        }
+        const result = await actOnMirroredNotification(
+          action.notificationKey,
+          action.actionIndex,
+          action.label,
+        );
+        if (result.ok) {
+          log("notif action sent");
+          return;
+        }
+        log(`notif action failed: ${result.error ?? "unknown"}`);
+      },
+      onNotificationDismiss: async (dismiss) => {
+        if (!(await isNotifyMirrorEnabled())) {
+          log("notif dismiss denied");
+          return;
+        }
+        const result = await dismissMirroredNotification(
+          dismiss.notificationKey,
+        );
+        if (result.ok) {
+          log("notif dismissed");
+          return;
+        }
+        log(`notif dismiss failed: ${result.error ?? "unknown"}`);
       },
       onNoteUpsert: async (note) => {
         setNotes(
