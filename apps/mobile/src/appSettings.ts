@@ -40,6 +40,10 @@ export type MobileAppSettings = {
   mediaControlEnabled: boolean;
   /** Accept PC torch / DND / ringer / volume / brightness controls. Default false. */
   phoneQuickControlsEnabled: boolean;
+  /** Let the PC browse MediaStore photos. Default false. */
+  photosEnabled: boolean;
+  /** Allow the PC photo-backup watcher to pull new camera-roll items. Default false. */
+  photoBackupEnabled: boolean;
   /** Auto-push clipboard changes while foreground or Sync Keyboard IME. */
   autoClipboardSync: boolean;
   /** Include images in auto clipboard sync. */
@@ -90,6 +94,8 @@ export const defaultMobileAppSettings: MobileAppSettings = {
   allowRemoteTermux: false,
   mediaControlEnabled: false,
   phoneQuickControlsEnabled: false,
+  photosEnabled: false,
+  photoBackupEnabled: false,
   autoClipboardSync: false,
   autoClipboardImages: true,
   shizukuClipboardEnabled: false,
@@ -158,6 +164,14 @@ export async function loadAppSettings(): Promise<MobileAppSettings> {
         typeof parsed.phoneQuickControlsEnabled === "boolean"
           ? parsed.phoneQuickControlsEnabled
           : defaults.phoneQuickControlsEnabled,
+      photosEnabled:
+        typeof parsed.photosEnabled === "boolean"
+          ? parsed.photosEnabled
+          : defaults.photosEnabled,
+      photoBackupEnabled:
+        typeof parsed.photoBackupEnabled === "boolean"
+          ? parsed.photoBackupEnabled
+          : defaults.photoBackupEnabled,
       autoClipboardSync:
         typeof parsed.autoClipboardSync === "boolean"
           ? parsed.autoClipboardSync
@@ -235,6 +249,14 @@ export async function saveAppSettings(
       typeof patch.phoneQuickControlsEnabled === "boolean"
         ? patch.phoneQuickControlsEnabled
         : current.phoneQuickControlsEnabled,
+    photosEnabled:
+      typeof patch.photosEnabled === "boolean"
+        ? patch.photosEnabled
+        : current.photosEnabled,
+    photoBackupEnabled:
+      typeof patch.photoBackupEnabled === "boolean"
+        ? patch.photoBackupEnabled
+        : current.photoBackupEnabled,
     autoClipboardSync:
       typeof patch.autoClipboardSync === "boolean"
         ? patch.autoClipboardSync

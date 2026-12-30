@@ -15,6 +15,10 @@ import {
   type MediaStateFields,
   type PhoneControlAction,
   type PhoneQuickStateFields,
+  type PhotoFetchKind,
+  type PhotoListPayload,
+  type PhotoStatusPayload,
+  type FileTransferPurpose,
   type RemoteShell,
   type SecretDeletePayload,
   type SecretUpsertPayload,
@@ -23,9 +27,12 @@ import {
   FILE_TRANSFER_RESUME_TTL_MS,
   MAX_CLIPBOARD_IMAGE_BYTES,
   MAX_FILE_TRANSFER_BYTES,
+  MAX_PHOTO_THUMB_BYTES,
   ChunkAssembler,
   assertClipboardImageSize,
-  assertSendableSize,
+  assertPurposeSize,
+  filePurposeUsesLanOnly,
+  normalizeFileTransferPurpose,
   buildPairAccept,
   buildPairReject,
   bytesToHex,
@@ -57,6 +64,10 @@ import {
   fileTransferBody,
   findPhoneBody,
   speakTextBody,
+  photoFetchBody,
+  photoListRequestBody,
+  sanitizePhotoList,
+  sanitizePhotoStatus,
   fromBase64,
   hashBytes,
   keyboardKeyBody,
@@ -154,7 +165,13 @@ export type SessionHandlers = {
       dataBase64: string;
       size: number;
       relativePath?: string;
+      purpose?: FileTransferPurpose;
     },
+    from: string,
+  ) => void | Promise<void>;
+  onPhotoList?: (list: PhotoListPayload, from: string) => void | Promise<void>;
+  onPhotoStatus?: (
+    status: PhotoStatusPayload,
     from: string,
   ) => void | Promise<void>;
   onNotificationMirror?: (
@@ -813,10 +830,13 @@ export class SyncSession {
         break;
       }
       case "file_transfer": {
+        const inboundPurpose = normalizeFileTransferPurpose(payload.purpose);
         const maxBytes =
-          payload.purpose === "clipboard"
+          inboundPurpose === "clipboard"
             ? MAX_CLIPBOARD_IMAGE_BYTES
-            : MAX_FILE_TRANSFER_BYTES;
+            : inboundPurpose === "photo_thumb"
+              ? MAX_PHOTO_THUMB_BYTES
+              : MAX_FILE_TRANSFER_BYTES;
         if (typeof payload.size === "number" && payload.size > maxBytes) {
           this.handlers.onLog(
             `drop: file_transfer size ${payload.size} > ${maxBytes}`,
@@ -865,6 +885,7 @@ export class SyncSession {
             ...(payload.relativePath
               ? { relativePath: payload.relativePath }
               : {}),
+            purpose: inboundPurpose,
           },
           body.from,
         );
@@ -1003,6 +1024,7 @@ export class SyncSession {
               dataBase64: toBase64(data),
               size: asm.size,
               ...(asm.relativePath ? { relativePath: asm.relativePath } : {}),
+              purpose: asm.purpose,
             },
             body.from,
           );
@@ -1228,6 +1250,28 @@ export class SyncSession {
       case "phone_control":
         this.handlers.onLog("drop: phone_control is phone-only");
         break;
+      case "photo_list": {
+        const clean = sanitizePhotoList(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid photo_list");
+          break;
+        }
+        await this.handlers.onPhotoList?.(clean, body.from);
+        break;
+      }
+      case "photo_status": {
+        const clean = sanitizePhotoStatus(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid photo_status");
+          break;
+        }
+        await this.handlers.onPhotoStatus?.(clean, body.from);
+        break;
+      }
+      case "photo_list_request":
+      case "photo_fetch":
+        this.handlers.onLog(`drop: ${payload.type} is phone-only`);
+        break;
       default:
         this.handlers.onLog("drop: unknown payload");
     }
@@ -1368,7 +1412,7 @@ export class SyncSession {
     name: string;
     mimeType: string;
     data: Uint8Array;
-    purpose?: "file" | "clipboard";
+    purpose?: FileTransferPurpose;
     hash?: string;
     relativePath?: string;
     /** When set, deliver to this paired device instead of the active peer. */
@@ -1377,16 +1421,12 @@ export class SyncSession {
     const targetId = file.toPeerId ?? this.peer?.deviceId;
     const target = targetId ? this.peerMap.get(targetId) : undefined;
     if (!targetId || !target) throw new Error("no peer paired");
-    const purpose = file.purpose === "clipboard" ? "clipboard" : "file";
-    if (purpose === "clipboard") {
-      assertClipboardImageSize(file.data.byteLength);
-    } else {
-      assertSendableSize(file.data.byteLength);
-    }
+    const purpose = normalizeFileTransferPurpose(file.purpose);
+    assertPurposeSize(purpose, file.data.byteLength);
     const hash = file.hash ?? hashBytes(file.data);
     const relativePath =
       purpose === "clipboard" ? undefined : file.relativePath;
-    const lanOnly = purpose === "file" && this.filePolicy.lanOnly;
+    const lanOnly = filePurposeUsesLanOnly(purpose) && this.filePolicy.lanOnly;
     if (lanOnly && !this.peerOnLan(targetId)) {
       throw new Error("LAN only for files");
     }
@@ -1401,7 +1441,7 @@ export class SyncSession {
             mimeType: file.mimeType,
             dataBase64: toBase64(file.data),
             size: file.data.byteLength,
-            purpose: purpose === "clipboard" ? "clipboard" : undefined,
+            purpose: purpose === "file" ? undefined : purpose,
             hash: purpose === "clipboard" ? hash : file.hash,
             relativePath,
           },
@@ -1462,7 +1502,7 @@ export class SyncSession {
                 mimeType: file.mimeType,
                 size: file.data.byteLength,
                 totalChunks,
-                purpose: purpose === "clipboard" ? "clipboard" : undefined,
+                purpose: purpose === "file" ? undefined : purpose,
                 hash,
                 relativePath,
                 offset: offerOffset,
@@ -1699,6 +1739,38 @@ export class SyncSession {
       targetId,
     );
     if (!body) throw new Error("empty notification dismiss");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  async sendPhotoListRequest(
+    request: {
+      requestId: string;
+      albumId?: string;
+      offset?: number;
+      limit?: number;
+      sinceMs?: number;
+    },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = photoListRequestBody(this.local.deviceId, request, targetId);
+    if (!body) throw new Error("invalid photo list request");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  async sendPhotoFetch(
+    fetch: { requestId: string; photoId: string; kind: PhotoFetchKind },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = photoFetchBody(this.local.deviceId, fetch, targetId);
+    if (!body) throw new Error("invalid photo fetch");
     await this.sendEncryptedTo(targetId, peer, body);
   }
 

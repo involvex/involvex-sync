@@ -18,6 +18,10 @@ import {
   notificationReplyBody,
   fileOfferBody,
   fileTransferBody,
+  photoFetchBody,
+  photoListBody,
+  photoListRequestBody,
+  photoStatusBody,
   parseFrame,
   serializeFrame,
   shareUrlBody,
@@ -728,5 +732,130 @@ describe("media payloads", () => {
       })?.volumePercent,
     ).toBeUndefined();
     expect(isFreshPhoneQuickState(1_000, 1_000)).toBe(true);
+  });
+});
+
+describe("photo payloads", () => {
+  test("list request sanitizes caps and rejects an empty id", () => {
+    const body = photoListRequestBody("desktop", {
+      requestId: "  req1  ",
+      albumId: "12",
+      offset: 2.8,
+      limit: 99,
+      sinceMs: 50,
+    });
+    expect(body?.payload).toEqual({
+      type: "photo_list_request",
+      requestId: "req1",
+      albumId: "12",
+      offset: 2,
+      limit: 20,
+      sinceMs: 50,
+    });
+    expect(photoListRequestBody("desktop", { requestId: "  " })).toBeNull();
+    expect(
+      photoListRequestBody("desktop", { requestId: "req", albumId: "cam" })
+        ?.payload,
+    ).toEqual({
+      type: "photo_list_request",
+      requestId: "req",
+      offset: 0,
+      limit: 20,
+    });
+  });
+
+  test("list drops bad rows and caps the page", () => {
+    const photos = Array.from({ length: 22 }, (_, i) => ({
+      id: String(i + 1),
+      name: `IMG_${i}.jpg`,
+      mimeType: "image/jpeg",
+      size: 10,
+      takenAt: 1000 + i,
+      albumId: "3",
+    }));
+    const body = photoListBody("phone", {
+      requestId: "req1",
+      albums: [
+        { id: "3", name: "Camera", count: 22 },
+        { id: "nope", name: "Bad", count: 1 },
+      ],
+      photos: [
+        ...photos,
+        {
+          id: "x",
+          name: "bad",
+          mimeType: "image/jpeg",
+          size: 1,
+          takenAt: 1,
+          albumId: "3",
+        },
+      ],
+      total: 22,
+      partial: true,
+    });
+    expect(body?.payload.type).toBe("photo_list");
+    if (body?.payload.type !== "photo_list") return;
+    expect(body.payload.albums).toEqual([
+      { id: "3", name: "Camera", count: 22 },
+    ]);
+    expect(body.payload.photos).toHaveLength(20);
+    expect(body.payload.partial).toBe(true);
+    expect(body.payload.photos[0]?.id).toBe("1");
+  });
+
+  test("fetch and status validate kind and flags", () => {
+    expect(
+      photoFetchBody("desktop", {
+        requestId: "r",
+        photoId: "44",
+        kind: "thumb",
+      })?.payload,
+    ).toEqual({
+      type: "photo_fetch",
+      requestId: "r",
+      photoId: "44",
+      kind: "thumb",
+    });
+    expect(
+      photoFetchBody("desktop", {
+        requestId: "r",
+        photoId: "44",
+        kind: "preview" as "thumb",
+      }),
+    ).toBeNull();
+    expect(
+      photoStatusBody("phone", {
+        enabled: true,
+        backupEnabled: true,
+        denied: false,
+        partial: true,
+        newestTakenAt: 9,
+        ts: 10,
+      })?.payload,
+    ).toEqual({
+      type: "photo_status",
+      enabled: true,
+      backupEnabled: true,
+      denied: false,
+      partial: true,
+      newestTakenAt: 9,
+      ts: 10,
+    });
+    expect(photoStatusBody("phone", { enabled: true })).toBeNull();
+  });
+
+  test("file offer keeps a photo purpose", () => {
+    const body = fileOfferBody("phone", {
+      transferId: "t1",
+      name: "44.jpg",
+      mimeType: "image/jpeg",
+      size: 12,
+      totalChunks: 1,
+      purpose: "photo_thumb",
+    });
+    expect(body.payload).toMatchObject({
+      type: "file_offer",
+      purpose: "photo_thumb",
+    });
   });
 });

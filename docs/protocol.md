@@ -26,7 +26,8 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `screen_stream`, `note_upsert`, `note_delete`, `secret_upsert`,
 `secret_delete`, `vault_key_share`, `clipboard_history_upsert`,
 `clipboard_history_delete`, `device_status`, `media_state`, `media_control`,
-`phone_control`, `phone_quick_state`.
+`phone_control`, `phone_quick_state`, `photo_list_request`, `photo_list`,
+`photo_fetch`, `photo_status`.
 
 Chunked files: soft cap 100 MiB, ~64 KiB decoded chunks, `sha256` on
 `file_done`. Legacy `file_transfer` remains for ≤2 MiB.
@@ -124,6 +125,26 @@ removal is idempotent; desktop does not reply on the wire.
 OTP **Copy code** is desktop-local: a regex extracts a 4–8 digit code from
 the mirrored title/body and writes it to the OS clipboard. The code is not
 a wire field and is not stored in shared clipboard history.
+
+`photo_list_request`: PC → phone. `{ requestId, albumId?, offset?, limit?, sinceMs? }`.
+Limit is capped at `MAX_PHOTO_LIST_PAGE` (20). The phone answers only when
+**Share photos with PC** is on.
+
+`photo_list`: phone → PC. Albums and one page of photo metadata (id, name,
+mime, size, takenAt, album). `denied: true` when MediaStore access is missing;
+`partial: true` for Android 14 selected-photo access. No image bytes.
+
+`photo_fetch`: PC → phone. `{ requestId, photoId, kind }` where `kind` is
+`thumb` | `full` | `backup`. The phone replies on existing `file_*` frames
+with purpose `photo_thumb`, `photo`, or `photo_backup`. Backup sets
+`relativePath` to `YYYY/MM/name`. `backup` also requires **Photo backup to PC**.
+
+`photo_status`: phone → PC. `{ enabled, backupEnabled, denied, partial, newestTakenAt?, ts }`.
+Text-sized and relay-safe.
+
+Photo bytes never get a new payload type. Thumbnails are capped at
+`MAX_PHOTO_THUMB_BYTES` (256 KiB). Full photos and backup copies follow the
+file LAN-only / relay rate policy. Large photos prefer LAN.
 
 `adb_screencap_request`: phone → PC asks for a local `adb screencap`. Desktop
 honours it only when Settings → “Allow phone to request ADB screenshot” is on

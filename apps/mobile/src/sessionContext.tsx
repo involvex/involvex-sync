@@ -9,6 +9,7 @@ import {
   pairingQrText,
   pairingSas,
   parsePairingQr,
+  photoBackupRelativePath,
   type PairAcceptPayload,
 } from "@involvex/protocol";
 import { useCameraPermissions } from "expo-camera";
@@ -90,6 +91,11 @@ import {
   setMediaControlEnabled,
   setPhoneControlEnabled,
 } from "../modules/invx-notify/src";
+import {
+  exportPhonePhoto,
+  getPhotoPermissionState,
+  listPhonePhotos,
+} from "../modules/invx-photos/src";
 import {
   addShareFilesListener,
   addShareListener,
@@ -1044,6 +1050,118 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           ts: snapshot.ts || Date.now(),
         });
       },
+      onPhotoListRequest: async (request, from) => {
+        const s = sessionRef.current;
+        if (!s) return;
+        if (!appSettingsRef.current.photosEnabled) {
+          s.sendPhotoList(
+            {
+              requestId: request.requestId,
+              albums: [],
+              photos: [],
+              total: 0,
+              error: "photos disabled",
+            },
+            from,
+          );
+          log("photo list denied (photos off)");
+          return;
+        }
+        try {
+          const listed = await listPhonePhotos({
+            albumId: request.albumId,
+            offset: request.offset,
+            limit: request.limit,
+            sinceMs: request.sinceMs,
+          });
+          s.sendPhotoList(
+            {
+              requestId: request.requestId,
+              albums: listed.albums,
+              photos: listed.photos,
+              total: listed.total,
+              denied: listed.denied,
+              partial: listed.partial,
+            },
+            from,
+          );
+          log(
+            listed.denied
+              ? "photo list denied (permission)"
+              : `photo list ${listed.photos.length}/${listed.total}`,
+          );
+        } catch (e) {
+          s.sendPhotoList(
+            {
+              requestId: request.requestId,
+              albums: [],
+              photos: [],
+              total: 0,
+              error: String(e),
+            },
+            from,
+          );
+          log(`photo list failed: ${String(e)}`);
+        }
+      },
+      onPhotoFetch: async (fetch, from) => {
+        const s = sessionRef.current;
+        if (!s) return;
+        if (!appSettingsRef.current.photosEnabled) {
+          log("photo fetch denied (photos off)");
+          return;
+        }
+        if (
+          fetch.kind === "backup" &&
+          !appSettingsRef.current.photoBackupEnabled
+        ) {
+          log("photo backup denied");
+          return;
+        }
+        if (s.activeDeviceId && from !== s.activeDeviceId) {
+          log("photo fetch ignored (not active peer)");
+          return;
+        }
+        try {
+          const exported = await exportPhonePhoto(
+            fetch.photoId,
+            fetch.kind === "thumb",
+          );
+          if (!exported.ok || !exported.path) {
+            log(`photo export failed: ${exported.error ?? "unknown"}`);
+            return;
+          }
+          const dataBase64 = await FileSystem.readAsStringAsync(exported.path, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+          const purpose =
+            fetch.kind === "thumb"
+              ? "photo_thumb"
+              : fetch.kind === "backup"
+                ? "photo_backup"
+                : "photo";
+          const relativePath =
+            fetch.kind === "backup"
+              ? photoBackupRelativePath(
+                  exported.takenAt ?? 0,
+                  exported.name ?? `${fetch.photoId}.jpg`,
+                )
+              : undefined;
+          await s.sendFile({
+            name:
+              fetch.kind === "thumb"
+                ? `${fetch.photoId}.jpg`
+                : (exported.name ?? `${fetch.photoId}.jpg`),
+            mimeType: exported.mimeType ?? "image/jpeg",
+            dataBase64,
+            purpose,
+            relativePath,
+          });
+          log(`photo ${fetch.kind} → PC ${fetch.photoId}`);
+        } catch (e) {
+          log(`photo fetch failed: ${String(e)}`);
+        }
+      },
       onNotificationReply: async (reply) => {
         if (!(await isNotifyMirrorEnabled())) {
           log("notif reply denied");
@@ -1302,6 +1420,35 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [session, appSettings.phoneQuickControlsEnabled]);
+
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    const push = async () => {
+      const perm = await getPhotoPermissionState();
+      if (cancelled || !session.isOpen) return;
+      let newestTakenAt: number | undefined;
+      if (appSettings.photosEnabled && perm.granted) {
+        const listed = await listPhonePhotos({ limit: 1 });
+        newestTakenAt = listed.photos[0]?.takenAt;
+      }
+      if (cancelled || !session.isOpen) return;
+      session.sendPhotoStatus({
+        enabled: appSettings.photosEnabled,
+        backupEnabled:
+          appSettings.photosEnabled && appSettings.photoBackupEnabled,
+        denied: !appSettings.photosEnabled || perm.denied,
+        partial: perm.partial,
+        newestTakenAt,
+      });
+    };
+    void push();
+    const id = setInterval(() => void push(), 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [session, appSettings.photosEnabled, appSettings.photoBackupEnabled]);
 
   /**
    * Replay the full notes/secrets/vault snapshot to one host that just

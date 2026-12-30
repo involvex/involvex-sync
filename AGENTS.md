@@ -187,6 +187,7 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - Phone quick controls (`phone_control` / `phone_quick_state`) use a dedicated phone toggle (default off) and do not need Notification Listener access. DND/ringer need notification-policy access; brightness needs WRITE_SETTINGS. Native rebuild required.
 - Peer `label` / `color` are local display fields; routing still uses `deviceId`. Clipboard auto-sync rules (`invx.clipboard.rules`) may skip or route, never auto-open URLs.
 - Chunked file resume: re-offer the same `transferId`; receivers keep partial assemblers and reply `file_ack` (`offset` + bitmap). **LAN only for files** and the over-relay byte/sec cap are local settings; clipboard images may still use the relay.
+- Photo list/fetch are metadata + existing `file_*` purposes (`photo_thumb` / `photo` / `photo_backup`). Phone **Share photos with PC** and desktop **Show phone photos** are separate opt-ins. Backup never deletes. `invx-photos` needs a native rebuild.
 
 ### Sources used
 

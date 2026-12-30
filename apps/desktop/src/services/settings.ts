@@ -83,6 +83,12 @@ export type DesktopSettings = {
   fileLanOnly: boolean;
   /** Over-relay file cap in bytes/sec. 0 = unlimited. */
   relayFileBytesPerSec: number;
+  /** Show the Photos tab and request the phone camera roll. Default false. */
+  showPhonePhotos: boolean;
+  /** Pull new camera-roll items into photoBackupDir. Default false. */
+  photoBackupEnabled: boolean;
+  /** PC folder for photo backup. Empty = incoming files dir. */
+  photoBackupDir: string;
 };
 
 export const RELAY_FILE_RATE_PRESETS: readonly number[] = [
@@ -121,6 +127,9 @@ const defaults: DesktopSettings = {
   logKeepalive: false,
   fileLanOnly: false,
   relayFileBytesPerSec: 0,
+  showPhonePhotos: false,
+  photoBackupEnabled: false,
+  photoBackupDir: "",
 };
 
 function parseTheme(value: unknown): ThemePreference {

@@ -16,6 +16,9 @@ import {
   type PairRequestPayload,
   type PhoneControlAction,
   type PhoneQuickStateFields,
+  type PhotoAlbumRef,
+  type PhotoItemRef,
+  type PhotoStatusPayload,
   type SecretKind,
 } from "@involvex/protocol";
 import { getVersion } from "@tauri-apps/api/app";
@@ -112,6 +115,12 @@ import {
   markSynced,
   type FolderSyncLedger,
 } from "./services/folderSyncLedger";
+import {
+  isPhotoBackedUp,
+  loadPhotoBackupLedger,
+  markPhotoBackedUp,
+  type PhotoBackupLedger,
+} from "./services/photoBackupLedger";
 import {
   hasDriveFileId,
   isDriveSynced,
@@ -234,6 +243,7 @@ type NavTab =
   | "connection"
   | "send"
   | "files"
+  | "photos"
   | "notes"
   | "commands"
   | "keyboard"
@@ -287,6 +297,7 @@ const NAV_LABELS: Record<NavTab, string> = {
   send: "Send",
   connection: "Connection",
   files: "Files",
+  photos: "Photos",
   notes: "Notes & Vault",
   commands: "Commands",
   keyboard: "Keyboard",
@@ -298,6 +309,7 @@ const NAV_ICONS: Record<NavTab, string> = {
   send: "send",
   connection: "hub",
   files: "folder_open",
+  photos: "photo_library",
   notes: "lock",
   commands: "terminal",
   keyboard: "keyboard",
@@ -394,6 +406,29 @@ export default function App() {
   const [activePhoneQuick, setActivePhoneQuick] =
     useState<PhoneQuickStateFields | null>(null);
   const [phoneQuickEpoch, setPhoneQuickEpoch] = useState(0);
+  const [photoAlbums, setPhotoAlbums] = useState<PhotoAlbumRef[]>([]);
+  const [photoItems, setPhotoItems] = useState<PhotoItemRef[]>([]);
+  const [photoAlbumId, setPhotoAlbumId] = useState("");
+  const [photoTotal, setPhotoTotal] = useState(0);
+  const [photoOffset, setPhotoOffset] = useState(0);
+  const [photoThumbs, setPhotoThumbs] = useState<Record<string, string>>({});
+  const [photoStatus, setPhotoStatus] = useState<PhotoStatusPayload | null>(
+    null,
+  );
+  const [photoError, setPhotoError] = useState("");
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photoBackupLedgerRef = useRef<PhotoBackupLedger>(
+    loadPhotoBackupLedger(),
+  );
+  const pendingPhotoRef = useRef<{
+    photoId: string;
+    kind: "thumb" | "full" | "backup";
+    size: number;
+    takenAt: number;
+  } | null>(null);
+  const photoThumbQueueRef = useRef<PhotoItemRef[]>([]);
+  const photoListIntentRef = useRef<"browse" | "backup">("browse");
+  const photoBackupQueueRef = useRef<PhotoItemRef[]>([]);
   const [volumeDraft, setVolumeDraft] = useState(50);
   const [brightnessDraft, setBrightnessDraft] = useState(50);
   const phoneQuickRef = useRef<PhoneQuickStateFields | null>(null);
@@ -784,15 +819,85 @@ export default function App() {
           log(`clipboard image apply failed: ${String(e)}`);
         }
       },
+      onPhotoList: (list) => {
+        if (photoListIntentRef.current === "backup") {
+          photoListIntentRef.current = "browse";
+          if (list.denied || list.error) {
+            log(`photo backup list: ${list.error ?? "denied"}`);
+            return;
+          }
+          photoBackupQueueRef.current = list.photos.filter(
+            (photo) =>
+              !isPhotoBackedUp(
+                photoBackupLedgerRef.current,
+                photo.id,
+                photo.size,
+                photo.takenAt,
+              ),
+          );
+          return;
+        }
+        if (list.error) setPhotoError(list.error);
+        else if (list.denied) {
+          setPhotoError(
+            "Photo access is off on the phone. Grant photo access, or use Files / the phone share sheet.",
+          );
+        } else setPhotoError("");
+        setPhotoAlbums(list.albums);
+        setPhotoItems(list.photos);
+        setPhotoTotal(list.total);
+        setPhotoBusy(false);
+        photoThumbQueueRef.current = [...list.photos];
+      },
+      onPhotoStatus: (status) => {
+        setPhotoStatus(status);
+      },
       onFileTransfer: async (file) => {
         try {
-          const dir = settingsRef.current.incomingFilesDir.trim() || null;
+          if (file.purpose === "photo_thumb") {
+            const photoId = file.name.replace(/\.jpg$/i, "");
+            setPhotoThumbs((prev) => ({
+              ...prev,
+              [photoId]: `data:${file.mimeType || "image/jpeg"};base64,${file.dataBase64}`,
+            }));
+            pendingPhotoRef.current = null;
+            log(`photo thumb ${photoId}`);
+            return;
+          }
+          const backupDir =
+            settingsRef.current.photoBackupDir.trim() ||
+            settingsRef.current.incomingFilesDir.trim() ||
+            null;
+          const dir =
+            file.purpose === "photo" || file.purpose === "photo_backup"
+              ? backupDir
+              : settingsRef.current.incomingFilesDir.trim() || null;
           const path = await invoke<string>("save_incoming_file", {
             name: file.name,
             dataBase64: file.dataBase64,
             directory: dir,
             relativePath: file.relativePath ?? null,
           });
+          if (file.purpose === "photo_backup") {
+            const pending = pendingPhotoRef.current;
+            if (pending?.kind === "backup") {
+              photoBackupLedgerRef.current = markPhotoBackedUp(
+                photoBackupLedgerRef.current,
+                pending.photoId,
+                pending.size,
+                pending.takenAt,
+              );
+            }
+            pendingPhotoRef.current = null;
+            log(`photo backup → ${path}`);
+            return;
+          }
+          if (file.purpose === "photo") {
+            pendingPhotoRef.current = null;
+            log(`photo saved → ${path}`);
+            toast(`Saved ${file.name}`, "ok");
+            return;
+          }
           log(`saved file → ${path}`);
           setRecentFiles((prev) => [
             {
@@ -1372,6 +1477,32 @@ export default function App() {
   const live = Boolean(peer && lan?.status.peerConnected);
   const liveRef = useRef(live);
   liveRef.current = live;
+
+  useEffect(() => {
+    if (pendingPhotoRef.current) return;
+    let next = photoThumbQueueRef.current.shift();
+    while (next && photoThumbs[next.id]) {
+      next = photoThumbQueueRef.current.shift();
+    }
+    if (!next) return;
+    void fetchPhonePhoto(next, "thumb");
+  }, [photoItems, photoThumbs, transferProgress]);
+
+  useEffect(() => {
+    if (!settings.photoBackupEnabled || !settings.showPhonePhotos) return;
+    const id = window.setInterval(() => {
+      void runPhotoBackup();
+    }, 60_000);
+    void runPhotoBackup();
+    return () => window.clearInterval(id);
+  }, [settings.photoBackupEnabled, settings.showPhonePhotos, session, live]);
+
+  useEffect(() => {
+    if (!settings.photoBackupEnabled || pendingPhotoRef.current) return;
+    const pending = photoBackupQueueRef.current.shift();
+    if (!pending) return;
+    void fetchPhonePhoto(pending, "backup");
+  }, [settings.photoBackupEnabled, transferProgress, photoItems]);
   const activeOnLan = Boolean(
     activePeerId &&
     (session?.connIdFor(activePeerId) !== undefined ||
@@ -3222,6 +3353,79 @@ export default function App() {
     }
   }
 
+  async function refreshPhonePhotos(
+    offset = 0,
+    albumId = photoAlbumId,
+  ): Promise<void> {
+    if (!settings.showPhonePhotos) {
+      toast("Phone photos are off", "err");
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    setPhotoBusy(true);
+    setPhotoOffset(offset);
+    photoListIntentRef.current = "browse";
+    try {
+      await session.sendPhotoListRequest({
+        requestId: `pl-${Date.now()}`,
+        albumId: albumId || undefined,
+        offset,
+        limit: 20,
+      });
+    } catch (e) {
+      setPhotoBusy(false);
+      log(`photo list: ${String(e)}`);
+      toast("Photo list failed", "err");
+    }
+  }
+
+  async function fetchPhonePhoto(
+    photo: PhotoItemRef,
+    kind: "thumb" | "full" | "backup",
+  ): Promise<void> {
+    if (!session || (!live && !relayEnabled)) return;
+    pendingPhotoRef.current = {
+      photoId: photo.id,
+      kind,
+      size: photo.size,
+      takenAt: photo.takenAt,
+    };
+    try {
+      await session.sendPhotoFetch({
+        requestId: `pf-${photo.id}-${kind}`,
+        photoId: photo.id,
+        kind,
+      });
+    } catch (e) {
+      pendingPhotoRef.current = null;
+      log(`photo fetch: ${String(e)}`);
+      if (kind !== "thumb") toast("Photo fetch failed", "err");
+    }
+  }
+
+  async function runPhotoBackup(): Promise<void> {
+    if (!settingsRef.current.photoBackupEnabled) return;
+    if (!settingsRef.current.showPhonePhotos) return;
+    if (!sessionRef.current || (!liveRef.current && !relayEnabled)) return;
+    if (photoStatus && !photoStatus.backupEnabled) {
+      log("photo backup skipped (phone backup off)");
+      return;
+    }
+    photoListIntentRef.current = "backup";
+    try {
+      await sessionRef.current.sendPhotoListRequest({
+        requestId: `pb-${Date.now()}`,
+        offset: 0,
+        limit: 20,
+      });
+    } catch (e) {
+      log(`photo backup list: ${String(e)}`);
+    }
+  }
+
   async function sendKeyboardText(): Promise<void> {
     if (!session || !keyboardReady || !keyboardText) return;
     const text = keyboardText;
@@ -4866,6 +5070,142 @@ export default function App() {
           </div>
         ) : null}
 
+        {tab === "photos" ? (
+          <article className="card">
+            <h2>Phone photos</h2>
+            {!settings.showPhonePhotos ? (
+              <p className="hint">
+                Turn on Show phone photos in Settings. The phone must also
+                enable Share photos with PC.
+              </p>
+            ) : (
+              <>
+                <p className="muted small">
+                  Large photos prefer LAN. Relay can carry thumbnails and small
+                  images; full copies follow the file transfer policy.
+                  {settings.fileLanOnly ? " LAN only for files is on." : ""}
+                </p>
+                {photoStatus?.partial ? (
+                  <p className="hint">
+                    The phone granted partial photo access. Only selected photos
+                    are listed.
+                  </p>
+                ) : null}
+                {photoError ? <p className="hint">{photoError}</p> : null}
+                {!live && !relayEnabled ? (
+                  <p className="hint">{offlineHint}</p>
+                ) : null}
+                <div className="row">
+                  <button
+                    type="button"
+                    disabled={photoBusy || (!live && !relayEnabled)}
+                    onClick={() => void refreshPhonePhotos(0)}
+                  >
+                    Refresh
+                  </button>
+                  <select
+                    value={photoAlbumId}
+                    onChange={(e) => {
+                      setPhotoAlbumId(e.target.value);
+                      void refreshPhonePhotos(0, e.target.value);
+                    }}
+                    aria-label="Photo album"
+                  >
+                    <option value="">All photos</option>
+                    {photoAlbums.map((album) => (
+                      <option key={album.id} value={album.id}>
+                        {album.name} ({album.count})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={photoOffset <= 0 || photoBusy}
+                    onClick={() =>
+                      void refreshPhonePhotos(Math.max(0, photoOffset - 20))
+                    }
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={photoOffset + photoItems.length >= photoTotal}
+                    onClick={() => void refreshPhonePhotos(photoOffset + 20)}
+                  >
+                    Next
+                  </button>
+                </div>
+                <p className="muted small">
+                  {photoItems.length} of {photoTotal}
+                  {photoStatus?.backupEnabled
+                    ? " · phone backup allowed"
+                    : " · phone backup off"}
+                </p>
+                <div className="photo-grid">
+                  {photoItems.map((photo) => (
+                    <figure key={photo.id} className="photo-tile">
+                      {photoThumbs[photo.id] ? (
+                        <img src={photoThumbs[photo.id]} alt={photo.name} />
+                      ) : (
+                        <div className="photo-placeholder">{photo.name}</div>
+                      )}
+                      <figcaption>
+                        <span>{photo.name}</span>
+                        <button
+                          type="button"
+                          className="ghost"
+                          onClick={() => void fetchPhonePhoto(photo, "full")}
+                        >
+                          Save
+                        </button>
+                      </figcaption>
+                    </figure>
+                  ))}
+                </div>
+                <hr className="divider" />
+                <h3>Photo backup</h3>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={settings.photoBackupEnabled}
+                    onChange={(e) => {
+                      const next = saveSettings({
+                        photoBackupEnabled: e.target.checked,
+                      });
+                      setSettings(next);
+                    }}
+                  />
+                  Copy new camera-roll photos into a PC folder by year/month.
+                  Never deletes.
+                </label>
+                <label className="stack">
+                  Backup folder
+                  <input
+                    value={settings.photoBackupDir}
+                    onChange={(e) => {
+                      const next = saveSettings({
+                        photoBackupDir: e.target.value,
+                      });
+                      setSettings(next);
+                    }}
+                    placeholder="Empty = incoming files folder"
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={!settings.photoBackupEnabled || photoBusy}
+                  onClick={() => void runPhotoBackup()}
+                >
+                  Back up now
+                </button>
+              </>
+            )}
+          </article>
+        ) : null}
+
         {tab === "files" ? (
           <article className="card">
             <h2>Files</h2>
@@ -6193,6 +6533,25 @@ export default function App() {
                       next.showPhoneNotifications
                         ? "phone notifications on"
                         : "phone notifications off",
+                    );
+                  }}
+                />
+                <ToggleSwitch
+                  checked={settings.showPhonePhotos}
+                  label="Show phone photos"
+                  description="Browse the phone camera roll and optionally back up new photos. Needs Share photos on the phone."
+                  onChange={(val) => {
+                    const next = saveSettings({
+                      showPhonePhotos: val,
+                      photoBackupEnabled: val
+                        ? settings.photoBackupEnabled
+                        : false,
+                    });
+                    setSettings(next);
+                    log(
+                      next.showPhonePhotos
+                        ? "phone photos on"
+                        : "phone photos off",
                     );
                   }}
                 />
