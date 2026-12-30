@@ -1254,28 +1254,42 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             return;
           }
           for (const part of parts) {
-            const exported = await exportMmsPart(fetch.messageId, part.partId);
-            if (!exported.ok || !exported.path) {
-              log(`mms export failed: ${exported.error ?? "unknown"}`);
-              continue;
-            }
-            const dataBase64 = await FileSystem.readAsStringAsync(
-              exported.path,
-              {
+            let cacheUri: string | undefined;
+            try {
+              const exported = await exportMmsPart(
+                fetch.messageId,
+                part.partId,
+              );
+              if (!exported.ok || !exported.path) {
+                log(`mms export failed: ${exported.error ?? "unknown"}`);
+                continue;
+              }
+              cacheUri = exported.path.startsWith("file:")
+                ? exported.path
+                : `file://${exported.path}`;
+              const dataBase64 = await FileSystem.readAsStringAsync(cacheUri, {
                 encoding: FileSystem.EncodingType.Base64,
-              },
-            );
-            const name = exported.name ?? part.name ?? `${part.partId}.bin`;
-            await s.sendFile({
-              name,
-              mimeType:
-                exported.mimeType ??
-                part.mimeType ??
-                "application/octet-stream",
-              dataBase64,
-              purpose: "mms",
-              relativePath: mmsAttachmentRelativePath(fetch.messageId, name),
-            });
+              });
+              const name = exported.name ?? part.name ?? `${part.partId}.bin`;
+              await s.sendFile({
+                name,
+                mimeType:
+                  exported.mimeType ??
+                  part.mimeType ??
+                  "application/octet-stream",
+                dataBase64,
+                purpose: "mms",
+                relativePath: mmsAttachmentRelativePath(fetch.messageId, name),
+              });
+            } finally {
+              if (cacheUri) {
+                try {
+                  await FileSystem.deleteAsync(cacheUri, { idempotent: true });
+                } catch {
+                  // Cache cleanup is best-effort; the bytes already went out or failed.
+                }
+              }
+            }
           }
           log(`mms attachments → PC ${fetch.messageId} (${parts.length})`);
         } catch (e) {

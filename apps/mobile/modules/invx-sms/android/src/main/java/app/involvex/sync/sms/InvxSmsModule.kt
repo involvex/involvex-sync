@@ -484,7 +484,10 @@ class InvxSmsModule : Module() {
             output.write(buf, 0, n)
           }
         }
-      } ?: return mapOf("ok" to false, "error" to "mms part unreadable")
+      } ?: run {
+        out.delete()
+        return mapOf("ok" to false, "error" to "mms part unreadable")
+      }
       mapOf(
         "ok" to true,
         "path" to out.absolutePath,
@@ -493,6 +496,7 @@ class InvxSmsModule : Module() {
         "size" to out.length(),
       )
     } catch (e: Exception) {
+      out.delete()
       mapOf("ok" to false, "error" to (e.message ?: "export failed"))
     }
   }
