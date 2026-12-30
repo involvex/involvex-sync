@@ -37,6 +37,11 @@ import {
   sanitizeMediaState,
 } from "./types";
 import { normalizeRelativePath } from "./relativePath";
+import {
+  chunkByteOffset,
+  clampResumeOffset,
+  decodeChunkBitmap,
+} from "./transfer";
 import { parseAllowedUrl } from "./url";
 
 export type PeerPublicKeys = {
@@ -344,6 +349,7 @@ export function fileOfferBody(
     purpose?: "file" | "clipboard";
     hash?: string;
     relativePath?: string;
+    offset?: number;
   },
   to?: string,
 ): MessageBody {
@@ -359,15 +365,63 @@ export function fileOfferBody(
   if (offer.hash) payload.hash = offer.hash;
   const relativePath = normalizeRelativePath(offer.relativePath);
   if (relativePath) payload.relativePath = relativePath;
+  const offset = clampResumeOffset(offer.offset, offer.size);
+  if (offset > 0) payload.offset = offset;
   return createMessageBody(from, payload, to);
 }
 
 export function fileChunkBody(
   from: string,
-  chunk: { transferId: string; index: number; dataBase64: string },
+  chunk: {
+    transferId: string;
+    index: number;
+    dataBase64: string;
+    offset?: number;
+  },
   to?: string,
 ): MessageBody {
-  return createMessageBody(from, { type: "file_chunk", ...chunk }, to);
+  const payload: MessagePayload = {
+    type: "file_chunk",
+    transferId: chunk.transferId,
+    index: chunk.index,
+    dataBase64: chunk.dataBase64,
+  };
+  if (
+    typeof chunk.offset === "number" &&
+    Number.isFinite(chunk.offset) &&
+    chunk.offset >= 0
+  ) {
+    payload.offset = Math.floor(chunk.offset);
+  } else {
+    payload.offset = chunkByteOffset(chunk.index);
+  }
+  return createMessageBody(from, payload, to);
+}
+
+export function fileAckBody(
+  from: string,
+  ack: { transferId: string; offset: number; bitmap?: string },
+  to?: string,
+): MessageBody | null {
+  const transferId = ack.transferId.trim();
+  if (!transferId) return null;
+  if (typeof ack.offset !== "number" || !Number.isFinite(ack.offset)) {
+    return null;
+  }
+  const offset = Math.max(0, Math.floor(ack.offset));
+  const bitmap =
+    typeof ack.bitmap === "string" ? ack.bitmap.trim().toLowerCase() : "";
+  if (bitmap && decodeChunkBitmap(bitmap, 1) === null) return null;
+  return createMessageBody(
+    from,
+    {
+      type: "file_ack",
+      transferId,
+      offset,
+      ...(bitmap ? { bitmap } : {}),
+    },
+    to,
+  );
 }
 
 export function fileDoneBody(

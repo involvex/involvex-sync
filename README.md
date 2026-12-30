@@ -159,6 +159,8 @@ list — an old install's single pairing is picked up automatically on first run
 - **Relay:** when away, the relay carries every payload type (not just links),
   falling back automatically when the LAN socket is unavailable. Prefer LAN
   for large files; do not expect video/mirroring over the relay.
+  Dropped chunked transfers resume from the last ACK when both sides reconnect.
+  Settings can keep files on LAN only and cap relay file speed.
 
 Existing single-device setups keep working: the only pairing becomes the
 active peer.

@@ -16,7 +16,9 @@ import {
   type RemoteShell,
   type SecretDeletePayload,
   type SecretUpsertPayload,
+  FILE_ACK_EVERY_CHUNKS,
   FILE_CHUNK_BYTES,
+  FILE_TRANSFER_RESUME_TTL_MS,
   MAX_CLIPBOARD_IMAGE_BYTES,
   MAX_FILE_TRANSFER_BYTES,
   ChunkAssembler,
@@ -25,7 +27,10 @@ import {
   buildPairAccept,
   buildPairReject,
   bytesToHex,
+  chunkByteOffset,
   chunkCountForSize,
+  decodeChunkBitmap,
+  relayChunkDelayMs,
   clipboardHistoryDeleteBody,
   clipboardHistoryUpsertBody,
   clipboardUpdateBody,
@@ -39,6 +44,7 @@ import {
   encryptFrame,
   isFreshDeviceStatus,
   fileAbortBody,
+  fileAckBody,
   fileChunkBody,
   fileDoneBody,
   fileOfferBody,
@@ -47,7 +53,6 @@ import {
   speakTextBody,
   fromBase64,
   hashBytes,
-  iterateFileChunks,
   keyboardKeyBody,
   keyboardTextBody,
   noteDeleteBody,
@@ -76,12 +81,34 @@ import {
 
 /** Cap concurrent inbound chunked receives so stalled transfers cannot pin RAM. */
 const MAX_ASSEMBLERS = 3;
-const ASSEMBLER_IDLE_TTL_MS = 90_000;
+/** Keep partial receives long enough for a reconnect + resume. */
+const ASSEMBLER_IDLE_TTL_MS = FILE_TRANSFER_RESUME_TTL_MS;
+/** How long to wait for a `file_ack` after a resume offer. */
+const FILE_ACK_WAIT_MS = 1_500;
+const FILE_RESUME_POLL_MS = 200;
 
 type AssemblerEntry = {
   assembler: ChunkAssembler;
   lastActivity: number;
+  from: string;
+  chunksSinceAck: number;
 };
+
+export type FileTransferPolicy = {
+  /** When true, purpose=`file` transfers require a live LAN socket. */
+  lanOnly: boolean;
+  /** Over-relay cap in bytes/sec. 0 = unlimited. */
+  relayBytesPerSec: number;
+};
+
+const defaultFilePolicy: FileTransferPolicy = {
+  lanOnly: false,
+  relayBytesPerSec: 0,
+};
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export type RemoteCommandRequest = {
   requestId: string;
@@ -279,11 +306,33 @@ export class SyncSession {
   /** Outbound chunked transfers the UI may cancel mid-send. */
   private outboundAbort = new Set<string>();
   private outboundNames = new Map<string, string>();
+  /** Latest inbound ACK for an outbound transfer. */
+  private outboundAcks = new Map<
+    string,
+    { offset: number; flags: boolean[] | null; at: number }
+  >();
+  private outboundChunkCounts = new Map<string, number>();
+  private filePolicy: FileTransferPolicy = { ...defaultFilePolicy };
 
   constructor(stored: StoredDeviceKeys, handlers: SessionHandlers) {
     this.local = toDeviceKeys(stored);
     this.handlers = handlers;
     this.identityMeta = { name: stored.name, type: "windows" };
+  }
+
+  setFilePolicy(policy: Partial<FileTransferPolicy>): void {
+    this.filePolicy = {
+      lanOnly:
+        typeof policy.lanOnly === "boolean"
+          ? policy.lanOnly
+          : this.filePolicy.lanOnly,
+      relayBytesPerSec:
+        typeof policy.relayBytesPerSec === "number" &&
+        Number.isFinite(policy.relayBytesPerSec) &&
+        policy.relayBytesPerSec >= 0
+          ? Math.floor(policy.relayBytesPerSec)
+          : this.filePolicy.relayBytesPerSec,
+    };
   }
 
   /** Replace the whole paired set; keeps the active peer when possible. */
@@ -785,9 +834,17 @@ export class SyncSession {
       case "file_offer": {
         try {
           this.reapIdleAssemblers();
-          if (this.assemblers.has(payload.transferId)) {
-            this.assemblers.delete(payload.transferId);
+          const existing = this.assemblers.get(payload.transferId);
+          if (existing?.assembler.matchesOffer(payload)) {
+            existing.lastActivity = Date.now();
+            existing.from = body.from;
+            this.handlers.onLog(
+              `file resume ${payload.name} at ${existing.assembler.nextContiguousOffset()} B`,
+            );
+            void this.sendFileAck(existing, body.from);
+            break;
           }
+          if (existing) this.assemblers.delete(payload.transferId);
           while (this.assemblers.size >= MAX_ASSEMBLERS) {
             const oldest = this.oldestAssemblerId();
             if (!oldest) break;
@@ -796,13 +853,18 @@ export class SyncSession {
             );
             this.assemblers.delete(oldest);
           }
-          this.assemblers.set(payload.transferId, {
-            assembler: new ChunkAssembler(payload),
+          const assembler = new ChunkAssembler(payload);
+          const entry: AssemblerEntry = {
+            assembler,
             lastActivity: Date.now(),
-          });
+            from: body.from,
+            chunksSinceAck: 0,
+          };
+          this.assemblers.set(payload.transferId, entry);
           this.handlers.onLog(
             `file offer ${payload.name} (${payload.size} B, ${payload.totalChunks} chunks${payload.purpose === "clipboard" ? ", clipboard" : ""})`,
           );
+          void this.sendFileAck(entry, body.from);
         } catch (e) {
           this.handlers.onLog(`file offer rejected: ${String(e)}`);
         }
@@ -816,8 +878,10 @@ export class SyncSession {
           break;
         }
         try {
+          const already = entry.assembler.hasChunk(payload.index);
           entry.assembler.addChunk(payload.index, payload.dataBase64);
           entry.lastActivity = Date.now();
+          if (!already) entry.chunksSinceAck += 1;
           const percent = Math.round(entry.assembler.progress * 100);
           if (payload.index % 8 === 0 || entry.assembler.isComplete()) {
             this.handlers.onLog(`file ${entry.assembler.name} ${percent}%`);
@@ -828,6 +892,13 @@ export class SyncSession {
             percent,
             direction: "in",
           });
+          if (
+            entry.chunksSinceAck >= FILE_ACK_EVERY_CHUNKS ||
+            entry.assembler.isComplete()
+          ) {
+            entry.chunksSinceAck = 0;
+            void this.sendFileAck(entry, body.from);
+          }
         } catch (e) {
           this.handlers.onLog(`chunk error: ${String(e)}`);
           this.handlers.onTransferFailed?.({
@@ -837,6 +908,26 @@ export class SyncSession {
             direction: "in",
           });
         }
+        break;
+      }
+      case "file_ack": {
+        const totalChunks =
+          this.outboundChunkCounts.get(payload.transferId) ??
+          Math.max(
+            1,
+            Math.ceil(Math.max(payload.offset, 1) / FILE_CHUNK_BYTES),
+          );
+        this.outboundAcks.set(payload.transferId, {
+          offset:
+            typeof payload.offset === "number" &&
+            Number.isFinite(payload.offset)
+              ? Math.max(0, Math.floor(payload.offset))
+              : 0,
+          flags: payload.bitmap
+            ? decodeChunkBitmap(payload.bitmap, totalChunks)
+            : null,
+          at: Date.now(),
+        });
         break;
       }
       case "file_done": {
@@ -1207,22 +1298,23 @@ export class SyncSession {
     const targetId = file.toPeerId ?? this.peer?.deviceId;
     const target = targetId ? this.peerMap.get(targetId) : undefined;
     if (!targetId || !target) throw new Error("no peer paired");
-    const sendToTarget = (body: MessageBody) =>
-      this.peer?.deviceId === targetId
-        ? this.sendBody(body)
-        : this.sendEncryptedTo(targetId, target, body);
     const purpose = file.purpose === "clipboard" ? "clipboard" : "file";
     if (purpose === "clipboard") {
       assertClipboardImageSize(file.data.byteLength);
     } else {
       assertSendableSize(file.data.byteLength);
     }
-    const hash =
-      file.hash ?? (purpose === "clipboard" ? hashBytes(file.data) : undefined);
+    const hash = file.hash ?? hashBytes(file.data);
     const relativePath =
       purpose === "clipboard" ? undefined : file.relativePath;
+    const lanOnly = purpose === "file" && this.filePolicy.lanOnly;
+    if (lanOnly && !this.peerOnLan(targetId)) {
+      throw new Error("LAN only for files");
+    }
     if (file.data.byteLength <= FILE_CHUNK_BYTES) {
-      await sendToTarget(
+      await this.sendFileFrame(
+        targetId,
+        target,
         fileTransferBody(
           this.local.deviceId,
           {
@@ -1231,11 +1323,12 @@ export class SyncSession {
             dataBase64: toBase64(file.data),
             size: file.data.byteLength,
             purpose: purpose === "clipboard" ? "clipboard" : undefined,
-            hash,
+            hash: purpose === "clipboard" ? hash : file.hash,
             relativePath,
           },
           targetId,
         ),
+        lanOnly,
       );
       this.handlers.onLog(
         `sent ${purpose === "clipboard" ? "clipboard image" : "file"} ${file.name} (${file.data.byteLength} B)`,
@@ -1246,35 +1339,23 @@ export class SyncSession {
     const totalChunks = chunkCountForSize(file.data.byteLength);
     this.outboundAbort.delete(transferId);
     this.outboundNames.set(transferId, file.name);
+    this.outboundChunkCounts.set(transferId, totalChunks);
+    this.outboundAcks.delete(transferId);
+    const deadline = Date.now() + FILE_TRANSFER_RESUME_TTL_MS;
     try {
-      await sendToTarget(
-        fileOfferBody(
-          this.local.deviceId,
-          {
-            transferId,
-            name: file.name,
-            mimeType: file.mimeType,
-            size: file.data.byteLength,
-            totalChunks,
-            purpose: purpose === "clipboard" ? "clipboard" : undefined,
-            hash,
-            relativePath,
-          },
-          targetId,
-        ),
-      );
-      const iter = iterateFileChunks(file.data);
-      let step = iter.next();
-      let sent = 0;
-      while (!step.done) {
+      let resume = false;
+      while (true) {
         if (this.outboundAbort.has(transferId)) {
           this.outboundAbort.delete(transferId);
-          await sendToTarget(
+          await this.sendFileFrame(
+            targetId,
+            target,
             fileAbortBody(
               this.local.deviceId,
               { transferId, reason: "cancelled" },
               targetId,
             ),
+            lanOnly,
           );
           this.handlers.onTransferFailed?.({
             transferId,
@@ -1284,49 +1365,134 @@ export class SyncSession {
           });
           throw new Error("transfer cancelled");
         }
-        await sendToTarget(
-          fileChunkBody(
-            this.local.deviceId,
-            {
-              transferId,
-              index: step.value.index,
-              dataBase64: step.value.dataBase64,
-            },
+        try {
+          if (resume) {
+            await this.waitForFilePeer(targetId, lanOnly, deadline);
+          }
+          const offerOffset = resume
+            ? (this.outboundAcks.get(transferId)?.offset ?? 0)
+            : 0;
+          await this.sendFileFrame(
             targetId,
-          ),
-        );
-        sent += 1;
-        const percent = Math.round((sent / totalChunks) * 100);
-        if (sent % 8 === 0 || sent === totalChunks) {
-          this.handlers.onLog(`file ${file.name} ${percent}%`);
+            target,
+            fileOfferBody(
+              this.local.deviceId,
+              {
+                transferId,
+                name: file.name,
+                mimeType: file.mimeType,
+                size: file.data.byteLength,
+                totalChunks,
+                purpose: purpose === "clipboard" ? "clipboard" : undefined,
+                hash,
+                relativePath,
+                offset: offerOffset,
+              },
+              targetId,
+            ),
+            lanOnly,
+          );
+          const ack = await this.waitForFileAck(
+            transferId,
+            resume ? FILE_ACK_WAIT_MS : 250,
+          );
+          if (resume) {
+            this.handlers.onLog(
+              `file resume ${file.name} from ${ack?.offset ?? offerOffset} B`,
+            );
+          }
+          const have = this.outboundHaveFlags(transferId, totalChunks);
+          let sent = have.filter(Boolean).length;
+          for (let index = 0; index < totalChunks; index++) {
+            if (this.outboundAbort.has(transferId)) {
+              this.outboundAbort.delete(transferId);
+              await this.sendFileFrame(
+                targetId,
+                target,
+                fileAbortBody(
+                  this.local.deviceId,
+                  { transferId, reason: "cancelled" },
+                  targetId,
+                ),
+                lanOnly,
+              );
+              this.handlers.onTransferFailed?.({
+                transferId,
+                name: file.name,
+                reason: "cancelled",
+                direction: "out",
+              });
+              throw new Error("transfer cancelled");
+            }
+            if (have[index]) continue;
+            const start = chunkByteOffset(index);
+            const slice = file.data.subarray(
+              start,
+              Math.min(start + FILE_CHUNK_BYTES, file.data.byteLength),
+            );
+            await this.sendFileFrame(
+              targetId,
+              target,
+              fileChunkBody(
+                this.local.deviceId,
+                {
+                  transferId,
+                  index,
+                  dataBase64: toBase64(slice),
+                  offset: start,
+                },
+                targetId,
+              ),
+              lanOnly,
+            );
+            sent += 1;
+            const percent = Math.round((sent / totalChunks) * 100);
+            if (sent % 8 === 0 || sent === totalChunks) {
+              this.handlers.onLog(`file ${file.name} ${percent}%`);
+            }
+            this.handlers.onTransferProgress?.({
+              transferId,
+              name: file.name,
+              percent,
+              direction: "out",
+            });
+            if (sent % 4 === 0) await sleep(0);
+            if (!this.peerOnLan(targetId)) {
+              const delay = relayChunkDelayMs(
+                slice.byteLength,
+                this.filePolicy.relayBytesPerSec,
+              );
+              if (delay > 0) await sleep(delay);
+            }
+          }
+          await this.sendFileFrame(
+            targetId,
+            target,
+            fileDoneBody(
+              this.local.deviceId,
+              { transferId, sha256: hash },
+              targetId,
+            ),
+            lanOnly,
+          );
+          this.handlers.onLog(
+            `sent ${purpose === "clipboard" ? "clipboard image" : "file"} ${file.name} (${file.data.byteLength} B, ${totalChunks} chunks)`,
+          );
+          this.handlers.onTransferComplete?.({
+            transferId,
+            name: file.name,
+            direction: "out",
+          });
+          return;
+        } catch (e) {
+          if (e instanceof Error && e.message === "transfer cancelled") throw e;
+          if (Date.now() >= deadline) throw e;
+          resume = true;
+          this.handlers.onLog(
+            `file ${file.name} interrupted (${e instanceof Error ? e.message : String(e)}); waiting to resume`,
+          );
         }
-        this.handlers.onTransferProgress?.({
-          transferId,
-          name: file.name,
-          percent,
-          direction: "out",
-        });
-        // Let the WebView GC between bursts so multi‑MB sends don't OOM.
-        if (sent % 4 === 0) {
-          await new Promise<void>((resolve) => setTimeout(resolve, 0));
-        }
-        step = iter.next();
       }
-      await sendToTarget(
-        fileDoneBody(
-          this.local.deviceId,
-          { transferId, sha256: step.value },
-          targetId,
-        ),
-      );
-      this.handlers.onLog(
-        `sent ${purpose === "clipboard" ? "clipboard image" : "file"} ${file.name} (${file.data.byteLength} B, ${totalChunks} chunks)`,
-      );
-      this.handlers.onTransferComplete?.({
-        transferId,
-        name: file.name,
-        direction: "out",
-      });
     } catch (e) {
       if (!(e instanceof Error && e.message === "transfer cancelled")) {
         this.handlers.onTransferFailed?.({
@@ -1340,6 +1506,8 @@ export class SyncSession {
     } finally {
       this.outboundNames.delete(transferId);
       this.outboundAbort.delete(transferId);
+      this.outboundAcks.delete(transferId);
+      this.outboundChunkCounts.delete(transferId);
     }
   }
 
@@ -1512,6 +1680,119 @@ export class SyncSession {
         );
       }
     }
+  }
+
+  private peerOnLan(peerId: string): boolean {
+    if (this.connByDevice.has(peerId)) return true;
+    // Single-peer sends can still use `ws_send` before the first inbound
+    // frame maps a conn id. Multi-peer must not guess the newest socket.
+    return this.peerMap.size === 1 && this.peerMap.has(peerId);
+  }
+
+  private peerReachable(peerId: string, lanOnly: boolean): boolean {
+    if (this.peerOnLan(peerId)) return true;
+    if (lanOnly) return false;
+    return this.relaySenderFor(peerId) != null;
+  }
+
+  private async sendFileFrame(
+    targetId: string,
+    target: PeerPublicKeys,
+    body: MessageBody,
+    lanOnly: boolean,
+  ): Promise<void> {
+    if (lanOnly) {
+      const connId = this.connByDevice.get(targetId);
+      const raw = serializeFrame(encryptFrame(body, this.local, target));
+      if (connId !== undefined) {
+        try {
+          await invoke("ws_send_to", { connId, message: raw });
+        } catch (e) {
+          this.connByDevice.delete(targetId);
+          throw e instanceof Error ? e : new Error(String(e));
+        }
+        return;
+      }
+      if (this.peerMap.size === 1 && this.peerMap.has(targetId)) {
+        try {
+          await invoke("ws_send", { message: raw });
+          return;
+        } catch (e) {
+          throw e instanceof Error ? e : new Error(String(e));
+        }
+      }
+      throw new Error("LAN only for files");
+    }
+    if (this.peer?.deviceId === targetId) {
+      await this.sendBody(body);
+      return;
+    }
+    await this.sendEncryptedTo(targetId, target, body);
+  }
+
+  private async sendFileAck(entry: AssemblerEntry, to: string): Promise<void> {
+    const peer = this.peerMap.get(to);
+    if (!peer) return;
+    const body = fileAckBody(
+      this.local.deviceId,
+      {
+        transferId: entry.assembler.transferId,
+        offset: entry.assembler.nextContiguousOffset(),
+        bitmap: entry.assembler.bitmapHex(),
+      },
+      to,
+    );
+    if (!body) return;
+    try {
+      await this.sendEncryptedTo(to, peer, body);
+    } catch {
+      /* ACK is best-effort; resume re-offers later. */
+    }
+  }
+
+  private outboundHaveFlags(
+    transferId: string,
+    totalChunks: number,
+  ): boolean[] {
+    const flags = Array.from({ length: totalChunks }, () => false);
+    const ack = this.outboundAcks.get(transferId);
+    if (!ack) return flags;
+    if (ack.flags) {
+      for (let i = 0; i < totalChunks; i++) flags[i] = Boolean(ack.flags[i]);
+      return flags;
+    }
+    const have = Math.min(
+      totalChunks,
+      Math.ceil(ack.offset / FILE_CHUNK_BYTES) || 0,
+    );
+    for (let i = 0; i < have; i++) flags[i] = true;
+    return flags;
+  }
+
+  private async waitForFileAck(
+    transferId: string,
+    timeoutMs: number,
+  ): Promise<{ offset: number; flags: boolean[] | null } | null> {
+    const start = Date.now();
+    const prevAt = this.outboundAcks.get(transferId)?.at ?? 0;
+    while (Date.now() - start < timeoutMs) {
+      const ack = this.outboundAcks.get(transferId);
+      if (ack && ack.at > prevAt) return ack;
+      await sleep(40);
+    }
+    return this.outboundAcks.get(transferId) ?? null;
+  }
+
+  private async waitForFilePeer(
+    peerId: string,
+    lanOnly: boolean,
+    deadline: number,
+  ): Promise<void> {
+    while (Date.now() < deadline) {
+      if (this.peerReachable(peerId, lanOnly)) return;
+      await sleep(FILE_RESUME_POLL_MS);
+    }
+    throw new Error("transfer resume timed out");
   }
 
   async sendNoteUpsert(note: {

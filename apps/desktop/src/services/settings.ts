@@ -79,7 +79,24 @@ export type DesktopSettings = {
   relayEnabled: boolean;
   /** Log application ping/pong keepalive lines in Activity. Default false. */
   logKeepalive: boolean;
+  /** When true, purpose=`file` transfers stay on LAN (clipboard images still use relay). */
+  fileLanOnly: boolean;
+  /** Over-relay file cap in bytes/sec. 0 = unlimited. */
+  relayFileBytesPerSec: number;
 };
+
+export const RELAY_FILE_RATE_PRESETS: readonly number[] = [
+  0,
+  256 * 1024,
+  512 * 1024,
+  1024 * 1024,
+];
+
+export function parseRelayFileBytesPerSec(value: unknown): number {
+  const n = typeof value === "string" ? Number(value) : value;
+  if (typeof n === "number" && RELAY_FILE_RATE_PRESETS.includes(n)) return n;
+  return 0;
+}
 
 const defaults: DesktopSettings = {
   showPhoneNotifications: false,
@@ -102,6 +119,8 @@ const defaults: DesktopSettings = {
   allowRemoteAdbScreencap: false,
   relayEnabled: false,
   logKeepalive: false,
+  fileLanOnly: false,
+  relayFileBytesPerSec: 0,
 };
 
 function parseTheme(value: unknown): ThemePreference {
@@ -124,6 +143,13 @@ export function loadSettings(): DesktopSettings {
       ...parsed,
       theme: parseTheme(parsed.theme),
       clipboardHistoryMax: parseClipboardHistoryMax(parsed.clipboardHistoryMax),
+      fileLanOnly:
+        typeof parsed.fileLanOnly === "boolean"
+          ? parsed.fileLanOnly
+          : defaults.fileLanOnly,
+      relayFileBytesPerSec: parseRelayFileBytesPerSec(
+        parsed.relayFileBytesPerSec,
+      ),
     };
   } catch {
     return { ...defaults };
@@ -136,6 +162,14 @@ export function saveSettings(patch: Partial<DesktopSettings>): DesktopSettings {
   if (patch.clipboardHistoryMax !== undefined) {
     next.clipboardHistoryMax = parseClipboardHistoryMax(
       patch.clipboardHistoryMax,
+    );
+  }
+  if (patch.fileLanOnly !== undefined) {
+    next.fileLanOnly = Boolean(patch.fileLanOnly);
+  }
+  if (patch.relayFileBytesPerSec !== undefined) {
+    next.relayFileBytesPerSec = parseRelayFileBytesPerSec(
+      patch.relayFileBytesPerSec,
     );
   }
   localStorage.setItem(KEY, JSON.stringify(next));

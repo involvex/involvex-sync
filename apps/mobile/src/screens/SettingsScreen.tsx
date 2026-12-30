@@ -23,6 +23,8 @@ import {
 } from "../../modules/invx-notify/src";
 import {
   parseClipboardHistoryMax,
+  parseRelayFileBytesPerSec,
+  RELAY_FILE_RATE_PRESETS,
   saveAppSettings,
   type ClipboardHistoryMax,
 } from "../appSettings";
@@ -245,6 +247,50 @@ export function SettingsScreen({ onBack }: Props) {
                       setAppSettings,
                     );
                     log(`clipboard history max → ${max}`);
+                  }}
+                />
+              ))}
+            </View>
+          </View>
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>LAN only for files</Text>
+              <Text style={styles.muted}>
+                Keep file and folder transfers on the local network. Clipboard
+                images can still use the relay.
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.fileLanOnly}
+              accessibilityLabel="LAN only for files"
+              onValueChange={(next) => {
+                void saveAppSettings({ fileLanOnly: next }).then(
+                  setAppSettings,
+                );
+                log(next ? "files LAN only" : "files LAN or relay");
+              }}
+            />
+          </View>
+          <View style={{ gap: 8 }}>
+            <Text style={styles.body}>Relay file speed</Text>
+            <View style={styles.row}>
+              {RELAY_FILE_RATE_PRESETS.map((rate) => (
+                <Chip
+                  key={rate}
+                  compact
+                  label={rate === 0 ? "Off" : `${Math.round(rate / 1024)}K`}
+                  selected={appSettings.relayFileBytesPerSec === rate}
+                  onPress={() => {
+                    const next = parseRelayFileBytesPerSec(rate);
+                    void saveAppSettings({
+                      relayFileBytesPerSec: next,
+                    }).then(setAppSettings);
+                    log(
+                      next === 0
+                        ? "relay file speed unlimited"
+                        : `relay file speed ${Math.round(next / 1024)} KiB/s`,
+                    );
                   }}
                 />
               ))}

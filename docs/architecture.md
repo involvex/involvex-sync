@@ -301,8 +301,15 @@ supported topology. Each pairing is an independent, symmetric relationship.
 
 ## Chunked file transfer
 
-- `file_offer` / `file_chunk` / `file_done` / `file_abort` (encrypted).
+- `file_offer` / `file_chunk` / `file_ack` / `file_done` / `file_abort` (encrypted).
 - Soft cap 100 MiB; legacy single `file_transfer` for small payloads.
+- A dropped transfer re-offers the same `transferId`; the receiver keeps
+  partial chunks for up to 10 minutes and answers with `file_ack`
+  (`offset` + optional bitmap) so the sender continues instead of restarting
+  at zero.
+- **LAN only for files** and an over-relay bandwidth cap are local settings.
+  Clipboard images may still cross the relay. Both sides must be online for
+  chunked files over the relay.
 
 ## Find phone
 

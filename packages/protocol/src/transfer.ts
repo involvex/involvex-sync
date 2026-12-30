@@ -1,10 +1,11 @@
 import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex } from "./hex";
+import { bytesToHex, hexToBytes } from "./hex";
 import { normalizeRelativePath } from "./relativePath";
 import {
   FILE_CHUNK_BYTES,
   MAX_CHUNKED_FILE_BYTES,
   MAX_CLIPBOARD_IMAGE_BYTES,
+  MAX_FILE_ACK_BITMAP_CHARS,
   type FileTransferPurpose,
 } from "./types";
 
@@ -50,6 +51,79 @@ function toBase64(bytes: Uint8Array): string {
 export function chunkCountForSize(size: number): number {
   if (size <= 0) return 1;
   return Math.ceil(size / FILE_CHUNK_BYTES);
+}
+
+/** Byte offset of chunk `index` in the decoded file. */
+export function chunkByteOffset(index: number): number {
+  if (!Number.isFinite(index) || index <= 0) return 0;
+  return Math.floor(index) * FILE_CHUNK_BYTES;
+}
+
+/** Clamp a resume offset onto `[0, size]`. Invalid values become 0. */
+export function clampResumeOffset(offset: unknown, size: number): number {
+  if (typeof offset !== "number" || !Number.isFinite(offset) || offset <= 0) {
+    return 0;
+  }
+  const cap = Number.isFinite(size) && size > 0 ? size : 0;
+  return Math.min(Math.floor(offset), cap);
+}
+
+/** Pack received-chunk flags into lowercase hex (bit i = chunk i). */
+export function encodeChunkBitmap(received: readonly boolean[]): string {
+  const bytes = new Uint8Array(Math.ceil(received.length / 8) || 1);
+  for (let i = 0; i < received.length; i++) {
+    if (received[i]) {
+      const slot = i >> 3;
+      bytes[slot] = (bytes[slot] ?? 0) | (1 << (i & 7));
+    }
+  }
+  return bytesToHex(bytes);
+}
+
+/**
+ * Decode a hex chunk bitmap. Returns null when the hex is unusable or
+ * longer than {@link MAX_FILE_ACK_BITMAP_CHARS}.
+ */
+export function decodeChunkBitmap(
+  hex: unknown,
+  totalChunks: number,
+): boolean[] | null {
+  if (typeof hex !== "string") return null;
+  const clean = hex.trim().toLowerCase();
+  if (!clean || clean.length > MAX_FILE_ACK_BITMAP_CHARS) return null;
+  if (clean.length % 2 !== 0 || !/^[0-9a-f]+$/.test(clean)) return null;
+  const count = Math.max(1, Math.floor(totalChunks) || 1);
+  try {
+    const bytes = hexToBytes(clean);
+    const flags = Array.from({ length: count }, () => false);
+    for (let i = 0; i < count; i++) {
+      const byte = bytes[i >> 3];
+      if (byte == null) break;
+      flags[i] = (byte & (1 << (i & 7))) !== 0;
+    }
+    return flags;
+  } catch {
+    return null;
+  }
+}
+
+/** Indexes the sender still needs to transmit. */
+export function missingChunkIndexes(received: readonly boolean[]): number[] {
+  const missing: number[] = [];
+  for (let i = 0; i < received.length; i++) {
+    if (!received[i]) missing.push(i);
+  }
+  return missing;
+}
+
+/** Delay before the next relay chunk so average rate stays near `bytesPerSec`. */
+export function relayChunkDelayMs(
+  chunkDecodedBytes: number,
+  bytesPerSec: number,
+): number {
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return 0;
+  const n = Math.max(1, Math.floor(chunkDecodedBytes) || 1);
+  return Math.ceil((n / bytesPerSec) * 1000);
 }
 
 export function assertSendableSize(size: number): void {
@@ -195,6 +269,55 @@ export class ChunkAssembler {
     if (this.parts[index] !== null) return;
     this.parts[index] = fromBase64(dataBase64);
     this.received += 1;
+  }
+
+  hasChunk(index: number): boolean {
+    return index >= 0 && index < this.totalChunks && this.parts[index] !== null;
+  }
+
+  receivedFlags(): boolean[] {
+    return this.parts.map((part) => part !== null);
+  }
+
+  bitmapHex(): string {
+    return encodeChunkBitmap(this.receivedFlags());
+  }
+
+  /** First missing chunk index, or `totalChunks` when complete. */
+  nextMissingIndex(): number {
+    for (let i = 0; i < this.parts.length; i++) {
+      if (this.parts[i] === null) return i;
+    }
+    return this.totalChunks;
+  }
+
+  /** Resume token: byte offset of the first missing contiguous chunk. */
+  nextContiguousOffset(): number {
+    const index = this.nextMissingIndex();
+    if (index >= this.totalChunks) return this.size;
+    return Math.min(chunkByteOffset(index), this.size);
+  }
+
+  /** True when a re-offer describes the same in-flight file. */
+  matchesOffer(offer: {
+    name: string;
+    size: number;
+    totalChunks: number;
+    mimeType?: string;
+    hash?: string;
+    purpose?: FileTransferPurpose;
+    relativePath?: string;
+  }): boolean {
+    if (offer.size !== this.size || offer.totalChunks !== this.totalChunks) {
+      return false;
+    }
+    if (offer.name !== this.name) return false;
+    const purpose = offer.purpose === "clipboard" ? "clipboard" : "file";
+    if (purpose !== this.purpose) return false;
+    if (this.hash && offer.hash && this.hash !== offer.hash) return false;
+    const relativePath = normalizeRelativePath(offer.relativePath);
+    if ((this.relativePath ?? "") !== (relativePath ?? "")) return false;
+    return true;
   }
 
   get progress(): number {

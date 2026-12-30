@@ -183,6 +183,7 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - Notification replies reuse the Mirror to PC / Show phone notifications gates; `invx-notify` reply delivery needs a native rebuild.
 - Media session control reuses the Notification Listener (`invx-notify`); phone **Media session control** and desktop **Show phone media** are separate opt-ins. Artwork stays off the wire. Native rebuild required.
 - Peer `label` / `color` are local display fields; routing still uses `deviceId`. Clipboard auto-sync rules (`invx.clipboard.rules`) may skip or route, never auto-open URLs.
+- Chunked file resume: re-offer the same `transferId`; receivers keep partial assemblers and reply `file_ack` (`offset` + bitmap). **LAN only for files** and the over-relay byte/sec cap are local settings; clipboard images may still use the relay.
 
 ### Sources used
 

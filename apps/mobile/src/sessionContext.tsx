@@ -1155,6 +1155,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Phone → desktop battery telemetry (only flushed while peers have answered a ping).
   useEffect(() => {
+    session?.setFilePolicy({
+      lanOnly: appSettings.fileLanOnly,
+      relayBytesPerSec: appSettings.relayFileBytesPerSec,
+    });
+  }, [session, appSettings.fileLanOnly, appSettings.relayFileBytesPerSec]);
+
+  useEffect(() => {
     if (!session) return;
     const reporter = startDeviceStatusReporter((reading) => {
       session.setDeviceStatus(reading);
