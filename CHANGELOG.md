@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.9] - 2026-12-30
+
+### Features
+
+- add photos browser and camera-roll backup
+- add MediaStore photos module and photo fetch
+- add photo list, fetch, and status payloads
+
+### Docs
+
+- document photos browser and mark N4 done
+
 ## [0.1.8] - 2026-12-30
 
 ### Features
