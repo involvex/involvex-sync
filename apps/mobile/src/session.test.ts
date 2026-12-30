@@ -581,4 +581,40 @@ describe("MobileSession multi-host sockets", () => {
     if (!opened.ok) return;
     expect(opened.body.payload.type).toBe("message_thread");
   });
+
+  test("honours message_mms_fetch", async () => {
+    const MobileSession = await loadSession();
+    const phone = generateDeviceKeys();
+    const fetches: string[] = [];
+    const session = new MobileSession(stored(phone, "Phone"), {
+      onShareUrl: () => {},
+      onClipboard: () => {},
+      onStatus: () => {},
+      onLog: () => {},
+      onMessageMmsFetch: (fetch) => {
+        fetches.push(fetch.messageId);
+      },
+    });
+    const desk = generateDeviceKeys();
+    session.setPeers([peer(desk, "Desk", "192.168.1.10")], lanTransport);
+    session.connectAll();
+    await flush();
+    const frame = encryptFrame(
+      {
+        v: 1,
+        id: "mf-req",
+        from: desk.deviceId,
+        ts: Date.now(),
+        payload: {
+          type: "message_mms_fetch" as const,
+          requestId: "mf-1",
+          messageId: "44",
+        },
+      },
+      desk,
+      peerKeys(phone),
+    );
+    await session.handleIncomingRaw(serializeFrame(frame), desk.deviceId);
+    expect(fetches).toEqual(["44"]);
+  });
 });

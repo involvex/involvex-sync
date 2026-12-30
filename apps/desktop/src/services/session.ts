@@ -73,6 +73,7 @@ import {
   sanitizePhotoList,
   sanitizePhotoStatus,
   messageListRequestBody,
+  messageMmsFetchBody,
   messageSendBody,
   messageThreadRequestBody,
   sanitizeMessageIncoming,
@@ -1338,6 +1339,7 @@ export class SyncSession {
       case "message_thread_request":
       case "message_list_request":
       case "message_send":
+      case "message_mms_fetch":
         this.handlers.onLog(`drop: ${payload.type} is phone-only`);
         break;
       default:
@@ -1861,6 +1863,19 @@ export class SyncSession {
     if (!peer) throw new Error("unknown peer");
     const body = messageListRequestBody(this.local.deviceId, request, targetId);
     if (!body) throw new Error("invalid message list request");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  async sendMessageMmsFetch(
+    fetch: { requestId: string; messageId: string },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = messageMmsFetchBody(this.local.deviceId, fetch, targetId);
+    if (!body) throw new Error("invalid mms fetch");
     await this.sendEncryptedTo(targetId, peer, body);
   }
 

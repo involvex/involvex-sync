@@ -52,6 +52,7 @@ import {
   messageStatusBody,
   messageThreadBody,
   sanitizeMessageListRequest,
+  sanitizeMessageMmsFetch,
   sanitizeMessageSend,
   sanitizeMessageThreadRequest,
   sanitizeMediaState,
@@ -62,6 +63,7 @@ import {
   type PhotoFetchPayload,
   type PhotoListRequestPayload,
   type MessageListRequestPayload,
+  type MessageMmsFetchPayload,
   type MessageSendPayload,
   type MessageThreadRequestPayload,
   type MediaControlAction,
@@ -222,6 +224,10 @@ export type SessionHandlers = {
   ) => void | Promise<void>;
   onMessageSend?: (
     send: MessageSendPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onMessageMmsFetch?: (
+    fetch: MessageMmsFetchPayload,
     from: string,
   ) => void | Promise<void>;
   onKeyboardText?: (text: string) => void | Promise<void>;
@@ -1343,6 +1349,15 @@ export class MobileSession {
           break;
         }
         await this.handlers.onMessageSend?.(clean, body.from);
+        break;
+      }
+      case "message_mms_fetch": {
+        const clean = sanitizeMessageMmsFetch(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid message_mms_fetch");
+          break;
+        }
+        await this.handlers.onMessageMmsFetch?.(clean, body.from);
         break;
       }
       case "message_status":

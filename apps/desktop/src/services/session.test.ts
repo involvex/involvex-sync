@@ -1702,6 +1702,30 @@ describe("message payloads", () => {
     );
     expect(lists).toEqual([{ requestId: "mt-1", total: 1 }]);
   });
+
+  test("sends message_mms_fetch to the phone", async () => {
+    const { session, desk } = harness({});
+    const phone = generateDeviceKeys();
+    session.setPeers([peer(phone, "Phone")]);
+    session.setActivePeer(phone.deviceId);
+    await identifyOn(session, phone, desk, 4);
+    await session.sendMessageMmsFetch(
+      { requestId: "mf-1", messageId: "44" },
+      phone.deviceId,
+    );
+    expect(sent).toHaveLength(1);
+    const outbound = parseFrame(sent[0]?.message ?? "");
+    expect(outbound).not.toBeNull();
+    if (!outbound) return;
+    const openedOut = decryptFrame(outbound, phone, peerKeys(desk));
+    expect(openedOut.ok).toBe(true);
+    if (!openedOut.ok) return;
+    expect(openedOut.body.payload).toMatchObject({
+      type: "message_mms_fetch",
+      requestId: "mf-1",
+      messageId: "44",
+    });
+  });
 });
 
 describe("wire frame envelope", () => {

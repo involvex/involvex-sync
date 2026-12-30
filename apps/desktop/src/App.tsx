@@ -437,6 +437,7 @@ export default function App() {
     useState<InboxThread | null>(null);
   const [messageDraft, setMessageDraft] = useState("");
   const [messageComposeAddress, setMessageComposeAddress] = useState("");
+  const [messageComposeBody, setMessageComposeBody] = useState("");
   const messageThreadsRef = useRef<InboxThread[]>([]);
   messageThreadsRef.current = messageThreads;
   const selectedMessageThreadRef = useRef<InboxThread | null>(null);
@@ -988,6 +989,11 @@ export default function App() {
           if (file.purpose === "photo") {
             pendingPhotoRef.current = null;
             log(`photo saved → ${path}`);
+            toast(`Saved ${file.name}`, "ok");
+            return;
+          }
+          if (file.purpose === "mms") {
+            log(`mms attachment → ${path}`);
             toast(`Saved ${file.name}`, "ok");
             return;
           }
@@ -3596,9 +3602,27 @@ export default function App() {
     }
   }
 
+  async function fetchMmsAttachments(item: MessageItemRef): Promise<void> {
+    if (item.kind !== "mms" || !item.attachmentCount) return;
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    try {
+      await session.sendMessageMmsFetch({
+        requestId: `mf-${Date.now()}`,
+        messageId: item.id,
+      });
+      toast("Fetching MMS attachments", "ok");
+    } catch (e) {
+      log(`mms fetch: ${String(e)}`);
+      toast("MMS fetch failed", "err");
+    }
+  }
+
   async function sendNewSms(): Promise<void> {
     const address = messageComposeAddress.trim();
-    const text = messageDraft.trim();
+    const text = messageComposeBody.trim();
     if (!address || !text) return;
     if (!session || (!live && !relayEnabled)) {
       toast("Phone not connected", "err");
@@ -3610,6 +3634,7 @@ export default function App() {
         address,
         body: text,
       });
+      setMessageComposeBody("");
     } catch (e) {
       log(`sms compose: ${String(e)}`);
       toast("Send failed", "err");
@@ -5482,7 +5507,8 @@ export default function App() {
                 <p className="muted small">
                   SMS/MMS threads come from the phone. Chat apps appear as
                   mirrored notifications and reply through the existing
-                  notification path. Chat databases are never read.
+                  notification path. Chat databases are never read. MMS
+                  attachments save to the incoming-files folder and prefer LAN.
                 </p>
                 {messageStatus?.denied ? (
                   <p className="hint">
@@ -5545,6 +5571,18 @@ export default function App() {
                         {item.attachmentCount
                           ? ` · ${item.attachmentCount} attachment(s)`
                           : ""}
+                        {item.kind === "mms" && item.attachmentCount ? (
+                          <>
+                            {" "}
+                            <button
+                              type="button"
+                              className="ghost"
+                              onClick={() => void fetchMmsAttachments(item)}
+                            >
+                              Save attachments
+                            </button>
+                          </>
+                        ) : null}
                       </p>
                     ))}
                     {selectedMessageThread ? (
@@ -5571,10 +5609,17 @@ export default function App() {
                       onChange={(e) => setMessageComposeAddress(e.target.value)}
                       placeholder="Phone number"
                     />
+                    <textarea
+                      value={messageComposeBody}
+                      onChange={(e) => setMessageComposeBody(e.target.value)}
+                      placeholder="Message"
+                      rows={3}
+                    />
                     <button
                       type="button"
                       disabled={
-                        !messageComposeAddress.trim() || !messageDraft.trim()
+                        !messageComposeAddress.trim() ||
+                        !messageComposeBody.trim()
                       }
                       onClick={() => void sendNewSms()}
                     >
