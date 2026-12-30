@@ -7,7 +7,6 @@ phone controls), KDE Connect power-user features second.
 
 ## Now
 
-- [ ] N3. Notification actions, dismiss sync, OTP copy
 - [ ] N4. Photos browser + photo backup
 - [ ] N5. Messages inbox v1 (SMS/MMS + chat notifications)
 - [ ] N6. Calls v1 + Telecom spike
@@ -30,9 +29,11 @@ phone controls), KDE Connect power-user features second.
 - [ ] Research: per-app phone windows / mirror with input+audio (local scrcpy only)
 - [ ] Research: PC-from-phone lock/sleep + touchpad/presentation (LAN only)
 - [ ] Share: Phone quick controls announcement (draft in SHARE.md)
+- [ ] Share: Notification actions announcement (draft in SHARE.md)
 
 ## Done
 
+- [x] N3. Notification actions, dismiss sync, OTP copy
 - [x] N7. Resumable transfers, bandwidth caps and scheduling (promoted C4)
 - [x] N2. Phone quick controls: torch, DND, ringer, volume, brightness
 - [x] N1. Media session control (promoted B4)

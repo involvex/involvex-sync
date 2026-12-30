@@ -110,11 +110,20 @@ InVx Termux package: `com.involvex.termux_app`.
 - Desktop: setting “Show phone notifications” → OS toast via
   `tauri-plugin-notification`.
 - Wire payload: encrypted `notification_mirror` (title, body, package?, when,
-  optional `notificationKey` + `canReply`).
+  optional `notificationKey` + `canReply` + `actions[]`).
 - Replies (opt-in with the same gates): desktop Send tab lists recent mirrored
   notifications that advertise a reply action and sends `notification_reply`
   back to the originating phone. The phone delivers it via the notification
   listener; dismissed or non-replyable notifications fail closed.
+- Action buttons: desktop sends `notification_action` (`actionIndex` +
+  `label`) for up to three non-reply actions. The phone re-checks the label
+  before firing the PendingIntent.
+- Dismiss sync is bidirectional: PC **Dismiss** sends `notification_dismiss`;
+  phone swipe-away sends `notification_dismissed` so every host drops the
+  row. Native rebuild required after pulling `invx-notify` changes.
+- **Copy code** extracts a 4–8 digit OTP from the mirrored title/body and
+  puts it on the desktop clipboard only. It is not written to shared
+  clipboard history and is not synced to the phone.
 
 ## Phone quick controls
 
