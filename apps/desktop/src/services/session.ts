@@ -63,7 +63,10 @@ import {
   keyboardTextBody,
   noteDeleteBody,
   noteUpsertBody,
+  notificationActionBody,
+  notificationDismissBody,
   notificationReplyBody,
+  sanitizeNotificationActions,
   parseAllowedUrl,
   parseFrame,
   parsePairHandshake,
@@ -162,6 +165,14 @@ export type SessionHandlers = {
       when: number;
       notificationKey?: string;
       canReply?: boolean;
+      actions?: Array<{ index: number; label: string }>;
+    },
+    from: string,
+  ) => void | Promise<void>;
+  onNotificationDismissed?: (
+    dismissed: {
+      notificationKey: string;
+      packageName?: string;
     },
     from: string,
   ) => void | Promise<void>;
@@ -1035,6 +1046,27 @@ export class SyncSession {
             when: payload.when,
             notificationKey: payload.notificationKey,
             canReply: payload.canReply,
+            actions: sanitizeNotificationActions(payload.actions),
+          },
+          body.from,
+        );
+        break;
+      }
+      case "notification_dismissed": {
+        const notificationKey =
+          typeof payload.notificationKey === "string"
+            ? payload.notificationKey.trim()
+            : "";
+        if (!notificationKey) {
+          this.handlers.onLog("drop: invalid notification_dismissed");
+          break;
+        }
+        await this.handlers.onNotificationDismissed?.(
+          {
+            notificationKey,
+            ...(typeof payload.packageName === "string" && payload.packageName
+              ? { packageName: payload.packageName }
+              : {}),
           },
           body.from,
         );
@@ -1042,6 +1074,12 @@ export class SyncSession {
       }
       case "notification_reply":
         this.handlers.onLog("drop: notification_reply is phone-only");
+        break;
+      case "notification_action":
+        this.handlers.onLog("drop: notification_action is phone-only");
+        break;
+      case "notification_dismiss":
+        this.handlers.onLog("drop: notification_dismiss is phone-only");
         break;
       case "keyboard_status": {
         await this.handlers.onKeyboardStatus?.(payload.active, payload.mode);
@@ -1621,6 +1659,46 @@ export class SyncSession {
     if (!peer) throw new Error("unknown peer");
     const body = notificationReplyBody(this.local.deviceId, reply, targetId);
     if (!body) throw new Error("empty notification reply");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  /** Fire a mirrored notification action on the originating phone. */
+  async sendNotificationAction(
+    action: {
+      notificationKey: string;
+      actionIndex: number;
+      label: string;
+      packageName?: string;
+    },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = notificationActionBody(this.local.deviceId, action, targetId);
+    if (!body) throw new Error("empty notification action");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  /** Cancel a mirrored notification on the originating phone. */
+  async sendNotificationDismiss(
+    dismiss: {
+      notificationKey: string;
+      packageName?: string;
+    },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = notificationDismissBody(
+      this.local.deviceId,
+      dismiss,
+      targetId,
+    );
+    if (!body) throw new Error("empty notification dismiss");
     await this.sendEncryptedTo(targetId, peer, body);
   }
 

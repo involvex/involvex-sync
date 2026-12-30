@@ -98,9 +98,11 @@ import {
   sanitizePeerLabel,
 } from "./services/peerDisplay";
 import {
+  removeMirroredNotification,
   upsertMirroredNotification,
   type MirroredNotificationRow,
 } from "./services/mirroredNotifications";
+import { extractNotificationCode } from "./services/notificationOtp";
 import { enqueueOutbox, listOutbox, removeOutboxItem } from "./services/outbox";
 import { RelayClient } from "./services/relay";
 import { SyncSession } from "./services/session";
@@ -952,7 +954,14 @@ export default function App() {
           return;
         }
         setMirroredNotifications((prev) =>
-          upsertMirroredNotification(prev, note, from),
+          upsertMirroredNotification(
+            prev,
+            {
+              ...note,
+              actions: note.actions ?? [],
+            },
+            from,
+          ),
         );
         try {
           let granted = await isPermissionGranted();
@@ -970,6 +979,12 @@ export default function App() {
         } catch (e) {
           log(`notif failed: ${String(e)}`);
         }
+      },
+      onNotificationDismissed: (dismissed, from) => {
+        setMirroredNotifications((prev) =>
+          removeMirroredNotification(prev, from, dismissed.notificationKey),
+        );
+        log("notif dismissed on phone");
       },
       onKeyboardStatus: (active, mode) => {
         const resolved =
@@ -2771,6 +2786,17 @@ export default function App() {
         if (text && text !== lastText) {
           lastText = text;
           lastImageSizeKey = "";
+          // Local OTP copies are remembered on the loop guard so they are
+          // neither sent to the phone nor written into shared history.
+          if (
+            sessionRef.current.loop.shouldSkipOutbound(
+              text,
+              sessionRef.current.local.deviceId,
+            )
+          ) {
+            log("auto clipboard skip (local copy)");
+            return;
+          }
           // Clipboard sync never auto-opens URLs — rules may skip or route only.
           const decision = evaluateClipboardRules(clipboardRulesRef.current, {
             kind: "text",
@@ -3117,6 +3143,82 @@ export default function App() {
     } catch (e) {
       log(`notif reply: ${String(e)}`);
       toast("Reply failed", "err");
+    }
+  }
+
+  async function onNotificationAction(
+    row: MirroredNotificationRow,
+    action: { index: number; label: string },
+  ): Promise<void> {
+    if (!row.notificationKey) return;
+    if (!settings.showPhoneNotifications) {
+      toast("Phone notifications are off", "err");
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    try {
+      await session.sendNotificationAction(
+        {
+          notificationKey: row.notificationKey,
+          actionIndex: action.index,
+          label: action.label,
+          packageName: row.packageName,
+        },
+        row.from,
+      );
+      log(`notif action → phone (${action.label})`);
+      toast(`Action sent: ${action.label}`, "ok");
+    } catch (e) {
+      log(`notif action: ${String(e)}`);
+      toast("Action failed", "err");
+    }
+  }
+
+  async function onNotificationDismiss(
+    row: MirroredNotificationRow,
+  ): Promise<void> {
+    if (!row.notificationKey) return;
+    if (!settings.showPhoneNotifications) {
+      toast("Phone notifications are off", "err");
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    setMirroredNotifications((prev) =>
+      removeMirroredNotification(prev, row.from, row.notificationKey ?? ""),
+    );
+    try {
+      await session.sendNotificationDismiss(
+        {
+          notificationKey: row.notificationKey,
+          packageName: row.packageName,
+        },
+        row.from,
+      );
+      log("notif dismiss → phone");
+    } catch (e) {
+      log(`notif dismiss: ${String(e)}`);
+      toast("Dismiss failed", "err");
+    }
+  }
+
+  async function onCopyNotificationCode(
+    row: MirroredNotificationRow,
+    code: string,
+  ): Promise<void> {
+    try {
+      session?.loop.remember(code, row.from);
+      await writeText(code);
+      log("notif code copied");
+      toast("Code copied", "ok");
+    } catch (e) {
+      log(`notif code copy: ${String(e)}`);
+      toast("Copy failed", "err");
     }
   }
 
@@ -4384,7 +4486,7 @@ export default function App() {
                 {!settings.showPhoneNotifications ? (
                   <p className="hint">
                     Turn on Show phone notifications in Settings to list
-                    mirrored alerts and reply.
+                    mirrored alerts, reply, run actions, and dismiss.
                   </p>
                 ) : mirroredNotifications.length === 0 ? (
                   <p className="hint">No recent phone notifications.</p>
@@ -4397,6 +4499,9 @@ export default function App() {
                         Boolean(row.notificationKey) &&
                         Boolean(draft.trim()) &&
                         (live || relayEnabled);
+                      const canAct =
+                        Boolean(row.notificationKey) && (live || relayEnabled);
+                      const code = extractNotificationCode(row.title, row.body);
                       return (
                         <li key={row.id} className="notif-row">
                           <div className="notif-copy">
@@ -4406,6 +4511,48 @@ export default function App() {
                               <span className="hint">{row.packageName}</span>
                             ) : null}
                           </div>
+                          {row.actions.length > 0 ||
+                          row.notificationKey ||
+                          code ? (
+                            <div className="row notif-actions">
+                              {row.actions.map((action) => (
+                                <button
+                                  key={`${row.id}:${action.index}`}
+                                  type="button"
+                                  className="ghost"
+                                  disabled={!canAct}
+                                  onClick={() =>
+                                    void onNotificationAction(row, action)
+                                  }
+                                >
+                                  {action.label}
+                                </button>
+                              ))}
+                              {code ? (
+                                <button
+                                  type="button"
+                                  className="ghost"
+                                  onClick={() =>
+                                    void onCopyNotificationCode(row, code)
+                                  }
+                                >
+                                  Copy code
+                                </button>
+                              ) : null}
+                              {row.notificationKey ? (
+                                <button
+                                  type="button"
+                                  className="ghost"
+                                  disabled={!canAct}
+                                  onClick={() =>
+                                    void onNotificationDismiss(row)
+                                  }
+                                >
+                                  Dismiss
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : null}
                           {row.canReply && row.notificationKey ? (
                             <div className="row">
                               <input
