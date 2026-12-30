@@ -47,6 +47,13 @@ import {
   phoneQuickStateBody,
   photoListBody,
   photoStatusBody,
+  messageIncomingBody,
+  messageSendResultBody,
+  messageStatusBody,
+  messageThreadBody,
+  sanitizeMessageListRequest,
+  sanitizeMessageSend,
+  sanitizeMessageThreadRequest,
   sanitizeMediaState,
   sanitizePhoneQuickState,
   sanitizePhotoFetch,
@@ -54,6 +61,9 @@ import {
   type FileTransferPurpose,
   type PhotoFetchPayload,
   type PhotoListRequestPayload,
+  type MessageListRequestPayload,
+  type MessageSendPayload,
+  type MessageThreadRequestPayload,
   type MediaControlAction,
   type MediaStateFields,
   type PhoneControlAction,
@@ -200,6 +210,18 @@ export type SessionHandlers = {
   ) => void | Promise<void>;
   onPhotoFetch?: (
     fetch: PhotoFetchPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onMessageThreadRequest?: (
+    request: MessageThreadRequestPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onMessageListRequest?: (
+    request: MessageListRequestPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onMessageSend?: (
+    send: MessageSendPayload,
     from: string,
   ) => void | Promise<void>;
   onKeyboardText?: (text: string) => void | Promise<void>;
@@ -1296,6 +1318,39 @@ export class MobileSession {
       case "photo_status":
         this.handlers.onLog(`recv ${payload.type}`);
         break;
+      case "message_thread_request": {
+        const clean = sanitizeMessageThreadRequest(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid message_thread_request");
+          break;
+        }
+        await this.handlers.onMessageThreadRequest?.(clean, body.from);
+        break;
+      }
+      case "message_list_request": {
+        const clean = sanitizeMessageListRequest(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid message_list_request");
+          break;
+        }
+        await this.handlers.onMessageListRequest?.(clean, body.from);
+        break;
+      }
+      case "message_send": {
+        const clean = sanitizeMessageSend(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid message_send");
+          break;
+        }
+        await this.handlers.onMessageSend?.(clean, body.from);
+        break;
+      }
+      case "message_status":
+      case "message_thread":
+      case "message_incoming":
+      case "message_send_result":
+        this.handlers.onLog(`recv ${payload.type}`);
+        break;
       case "notification_reply": {
         const notificationKey =
           typeof payload.notificationKey === "string"
@@ -1975,6 +2030,61 @@ export class MobileSession {
     if (!this.sendFrameTo(targetId, body)) {
       throw new Error("photo list peer offline");
     }
+  }
+
+  sendMessageThread(
+    list: Parameters<typeof messageThreadBody>[1],
+    toDeviceId?: string,
+  ): void {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("not connected");
+    const body = messageThreadBody(this.local.deviceId, list, targetId);
+    if (!body) throw new Error("invalid message thread list");
+    if (!this.sendFrameTo(targetId, body)) {
+      throw new Error("message thread peer offline");
+    }
+  }
+
+  sendMessageIncoming(
+    incoming: Parameters<typeof messageIncomingBody>[1],
+    toDeviceId?: string,
+  ): void {
+    const body = messageIncomingBody(
+      this.local.deviceId,
+      incoming,
+      toDeviceId ?? this.peer?.deviceId,
+    );
+    if (!body) return;
+    if (toDeviceId) {
+      this.sendFrameTo(toDeviceId, body);
+      return;
+    }
+    this.broadcastFrame(body);
+  }
+
+  sendMessageSendResult(
+    result: { requestId: string; ok: boolean; error?: string },
+    toDeviceId?: string,
+  ): void {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) return;
+    const body = messageSendResultBody(this.local.deviceId, result, targetId);
+    if (!body) return;
+    this.sendFrameTo(targetId, body);
+  }
+
+  sendMessageStatus(status: {
+    enabled: boolean;
+    denied: boolean;
+    canSend: boolean;
+    ts?: number;
+  }): void {
+    const body = messageStatusBody(this.local.deviceId, {
+      ...status,
+      ts: status.ts ?? Date.now(),
+    });
+    if (!body) return;
+    this.broadcastFrame(body);
   }
 
   sendPhotoStatus(status: {

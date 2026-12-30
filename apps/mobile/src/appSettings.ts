@@ -44,6 +44,8 @@ export type MobileAppSettings = {
   photosEnabled: boolean;
   /** Allow the PC photo-backup watcher to pull new camera-roll items. Default false. */
   photoBackupEnabled: boolean;
+  /** Let the PC read and send SMS/MMS. Default false. */
+  messagesEnabled: boolean;
   /** Auto-push clipboard changes while foreground or Sync Keyboard IME. */
   autoClipboardSync: boolean;
   /** Include images in auto clipboard sync. */
@@ -96,6 +98,7 @@ export const defaultMobileAppSettings: MobileAppSettings = {
   phoneQuickControlsEnabled: false,
   photosEnabled: false,
   photoBackupEnabled: false,
+  messagesEnabled: false,
   autoClipboardSync: false,
   autoClipboardImages: true,
   shizukuClipboardEnabled: false,
@@ -172,6 +175,10 @@ export async function loadAppSettings(): Promise<MobileAppSettings> {
         typeof parsed.photoBackupEnabled === "boolean"
           ? parsed.photoBackupEnabled
           : defaults.photoBackupEnabled,
+      messagesEnabled:
+        typeof parsed.messagesEnabled === "boolean"
+          ? parsed.messagesEnabled
+          : defaults.messagesEnabled,
       autoClipboardSync:
         typeof parsed.autoClipboardSync === "boolean"
           ? parsed.autoClipboardSync
@@ -257,6 +264,10 @@ export async function saveAppSettings(
       typeof patch.photoBackupEnabled === "boolean"
         ? patch.photoBackupEnabled
         : current.photoBackupEnabled,
+    messagesEnabled:
+      typeof patch.messagesEnabled === "boolean"
+        ? patch.messagesEnabled
+        : current.messagesEnabled,
     autoClipboardSync:
       typeof patch.autoClipboardSync === "boolean"
         ? patch.autoClipboardSync

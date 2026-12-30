@@ -519,4 +519,66 @@ describe("MobileSession multi-host sockets", () => {
     ).toBe(0);
     expect(ws.sent.length).toBe(afterFirst);
   });
+
+  test("honours message_thread_request and replies with message_thread", async () => {
+    const MobileSession = await loadSession();
+    const phone = generateDeviceKeys();
+    const requests: string[] = [];
+    const session = new MobileSession(stored(phone, "Phone"), {
+      onShareUrl: () => {},
+      onClipboard: () => {},
+      onStatus: () => {},
+      onLog: () => {},
+      onMessageThreadRequest: (request) => {
+        requests.push(request.requestId);
+        session.sendMessageThread({
+          requestId: request.requestId,
+          threads: [
+            {
+              id: "4",
+              address: "5550100",
+              snippet: "hi",
+              date: 1,
+              unread: 0,
+              kind: "sms",
+            },
+          ],
+          total: 1,
+        });
+      },
+    });
+    const desk = generateDeviceKeys();
+    session.setPeers([peer(desk, "Desk", "192.168.1.10")], lanTransport);
+    session.connectAll();
+    await flush();
+    const ws = sockets[0];
+    if (!ws) throw new Error("expected socket");
+    const frame = encryptFrame(
+      {
+        v: 1,
+        id: "mt-req",
+        from: desk.deviceId,
+        ts: Date.now(),
+        payload: {
+          type: "message_thread_request" as const,
+          requestId: "mt-1",
+          offset: 0,
+          limit: 8,
+        },
+      },
+      desk,
+      peerKeys(phone),
+    );
+    await session.handleIncomingRaw(serializeFrame(frame), desk.deviceId);
+    expect(requests).toEqual(["mt-1"]);
+    const replyRaw = ws.sent.at(-1);
+    if (!replyRaw) throw new Error("expected message_thread");
+    const replyFrame = parseFrame(replyRaw);
+    expect(replyFrame).not.toBeNull();
+    if (!replyFrame) return;
+    const opened = decryptFrame(replyFrame, desk, peerKeys(phone));
+    expect(opened).toMatchObject({ ok: true });
+    if (!opened.ok) return;
+    expect(opened.body.payload.type).toBe("message_thread");
+  });
 });
