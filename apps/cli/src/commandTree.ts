@@ -25,6 +25,9 @@ export const COMMAND_TREE: Record<
       "volume_down",
     ],
   },
+  phone: {
+    subs: ["torch", "dnd", "ringer", "volume", "brightness"],
+  },
   share: {},
   peers: {},
   peer: { subs: ["use"] },
@@ -51,4 +54,5 @@ export const JSON_COMMANDS = [
   "notes",
   "clipboard",
   "media",
+  "phone",
 ] as const;

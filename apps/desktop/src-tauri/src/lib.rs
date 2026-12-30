@@ -493,8 +493,10 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show_i = MenuItem::with_id(app, "show", "Open involvex Sync", true, None::<&str>)?;
     let send_clip_i =
         MenuItem::with_id(app, "send_clipboard", "Send clipboard", true, None::<&str>)?;
+    let torch_i = MenuItem::with_id(app, "phone_torch", "Toggle phone torch", true, None::<&str>)?;
+    let dnd_i = MenuItem::with_id(app, "phone_dnd", "Toggle phone DND", true, None::<&str>)?;
     let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_i, &send_clip_i, &quit_i])?;
+    let menu = Menu::with_items(app, &[&show_i, &send_clip_i, &torch_i, &dnd_i, &quit_i])?;
 
     let mut builder = TrayIconBuilder::with_id("tray")
         .menu(&menu)
@@ -503,6 +505,12 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             "show" => show_main_window(app),
             "send_clipboard" => {
                 let _ = app.emit("tray-send-clipboard", ());
+            }
+            "phone_torch" => {
+                let _ = app.emit("isync-phone", r#"{"action":"torch_toggle"}"#);
+            }
+            "phone_dnd" => {
+                let _ = app.emit("isync-phone", r#"{"action":"dnd_toggle"}"#);
             }
             "quit" => app.exit(0),
             _ => {}

@@ -55,7 +55,7 @@ Usage:
 
 Global flags:
   --json                       Machine-readable JSON for status / peers /
-                               notes list / clipboard history / media
+                               notes list / clipboard history / media / phone
 
 Commands:
   isync status                 Desktop + peer status
@@ -78,6 +78,12 @@ Commands:
   isync speak [text]           Speak text on the phone (stdin if no text)
   isync media                  Show phone now playing
   isync media play|pause|next|prev|play_pause|volume_up|volume_down
+  isync phone                  Show phone torch / DND / ringer / volume / brightness
+  isync phone torch on|off|toggle
+  isync phone dnd on|off
+  isync phone ringer silent|vibrate|normal
+  isync phone volume <0-100>|up|down
+  isync phone brightness <0-100>
   isync keyboard type [text]   Type text on the phone (IME or a11y)
   isync keyboard key <id>      Send a key (enter, backspace, tab, …)
   isync screenshot             ADB screencap → PC clipboard
@@ -86,7 +92,7 @@ Commands:
   isync completions powershell|pwsh|bash|zsh
                                Print a shell completion script
 
-Requires the desktop app running for share / push / find / speak / media / keyboard / screenshot /
+Requires the desktop app running for share / push / find / speak / media / phone / keyboard / screenshot /
 mirror / escrcpy / peers / notes / file / remote / status.
 completions prints a script and does not need the desktop app.
 `);
@@ -341,6 +347,92 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     console.log(`media ${action} sent`);
+    return;
+  }
+
+  if (cmd === "phone") {
+    await requireDesktop();
+    const kind = (sub ?? "").trim().toLowerCase();
+    if (!kind) {
+      const { status, text } = await control("GET", "/v1/phone");
+      if (status >= 400) {
+        console.error(text);
+        process.exit(1);
+      }
+      if (json) {
+        console.log(text);
+        return;
+      }
+      try {
+        const state = JSON.parse(text) as {
+          torch?: boolean;
+          dnd?: boolean;
+          ringerMode?: string;
+          volumePercent?: number | null;
+          brightnessPercent?: number | null;
+        } | null;
+        if (!state) {
+          console.log("no phone quick-control state");
+          return;
+        }
+        const vol =
+          state.volumePercent != null ? ` vol ${state.volumePercent}%` : "";
+        const bright =
+          state.brightnessPercent != null
+            ? ` brightness ${state.brightnessPercent}%`
+            : "";
+        console.log(
+          `torch ${state.torch ? "on" : "off"} · dnd ${state.dnd ? "on" : "off"} · ringer ${state.ringerMode ?? "normal"}${vol}${bright}`,
+        );
+      } catch {
+        console.log(text);
+      }
+      return;
+    }
+    const arg = (rest[0] ?? "").trim().toLowerCase();
+    let action = "";
+    let percent: number | undefined;
+    if (
+      kind === "torch" &&
+      (arg === "on" || arg === "off" || arg === "toggle")
+    ) {
+      action = `torch_${arg}`;
+    } else if (kind === "dnd" && (arg === "on" || arg === "off")) {
+      action = `dnd_${arg}`;
+    } else if (
+      kind === "ringer" &&
+      (arg === "silent" || arg === "vibrate" || arg === "normal")
+    ) {
+      action = `ringer_${arg}`;
+    } else if (kind === "volume" && (arg === "up" || arg === "down")) {
+      action = `volume_${arg}`;
+    } else if (kind === "volume" || kind === "brightness") {
+      const n = Number(arg);
+      if (!Number.isFinite(n) || n < 0 || n > 100) {
+        console.error(
+          kind === "volume"
+            ? "usage: isync phone volume <0-100>|up|down"
+            : "usage: isync phone brightness <0-100>",
+        );
+        process.exit(1);
+      }
+      action = kind === "volume" ? "volume_set" : "brightness_set";
+      percent = Math.round(n);
+    } else {
+      console.error(
+        "usage: isync phone [torch on|off|toggle|dnd on|off|ringer silent|vibrate|normal|volume <0-100>|up|down|brightness <0-100>]",
+      );
+      process.exit(1);
+    }
+    const body = JSON.stringify(
+      percent != null ? { action, percent } : { action },
+    );
+    const { status, text } = await control("POST", "/v1/phone", body);
+    if (status >= 400) {
+      console.error(text);
+      process.exit(1);
+    }
+    console.log(`phone ${action} sent`);
     return;
   }
 
