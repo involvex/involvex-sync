@@ -1531,6 +1531,27 @@ details summary {
   font-size: 12px;
 }
 
+.terminal-tab[hidden] {
+  display: none;
+}
+
+.terminal-card {
+  min-height: 520px;
+}
+
+.terminal-host {
+  flex: 1;
+  min-height: 420px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 50%, transparent);
+}
+
+.terminal-host .xterm {
+  height: 100%;
+  padding: 8px;
+}
+
 /* Theme Chips */
 .theme-row {
   display: flex;

@@ -1879,4 +1879,59 @@ describe("wire frame envelope", () => {
     const parsed = parseFrame(serializeFrame(frame));
     expect(parsed?.from).toBe(keys.deviceId);
   });
+
+  test("terminal_open requires LAN and inbound relay data is dropped", async () => {
+    const { session } = harness();
+    const phone = generateDeviceKeys();
+    const laptop = generateDeviceKeys();
+    session.setPeers([peer(phone, "Phone"), peer(laptop, "Laptop")]);
+    session.setActivePeer(phone.deviceId);
+    session.setRelaySender((raw) => relaySent.push(raw));
+    let lanError = "";
+    try {
+      await session.sendTerminalOpen({
+        sessionId: "abcd1234efgh5678",
+        cols: 80,
+        rows: 24,
+      });
+    } catch (e) {
+      lanError = e instanceof Error ? e.message : String(e);
+    }
+    expect(lanError).toMatch(/Terminal requires LAN/);
+    expect(relaySent).toEqual([]);
+
+    const logs: string[] = [];
+    const desk = generateDeviceKeys();
+    const inbound = new SyncSession(stored(desk, "Desk"), {
+      onShareUrl: () => {},
+      onClipboard: () => {},
+      onLog: (line) => logs.push(line),
+      onTerminalData: () => {
+        logs.push("got-data");
+      },
+    });
+    inbound.setPeers([peer(phone, "Phone")]);
+    inbound.setActivePeer(phone.deviceId);
+    const dataFrame = encryptFrame(
+      {
+        v: 1,
+        id: "term-data",
+        from: phone.deviceId,
+        ts: Date.now(),
+        payload: {
+          type: "terminal_data" as const,
+          sessionId: "abcd1234efgh5678",
+          data: toBase64(new TextEncoder().encode("hi")),
+        },
+      },
+      phone,
+      peerKeys(desk),
+    );
+    await inbound.handleIncomingRaw(serializeFrame(dataFrame));
+    expect(logs.some((l) => l.includes("terminal requires LAN"))).toBe(true);
+    expect(logs.includes("got-data")).toBe(false);
+
+    await inbound.handleIncomingRaw(serializeFrame(dataFrame), 3);
+    expect(logs.includes("got-data")).toBe(true);
+  });
 });
