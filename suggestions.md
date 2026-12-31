@@ -87,7 +87,7 @@ Sources:
 | Camera photo / scan                     | Missing                      | Missing                         | Have (phone-as-camera)           | Have                         | N2b                 |
 | Photos browser + backup                 | Have                         | Partial (file browse)           | Have                             | Have                         | —                   |
 | Messages inbox                          | Missing                      | Partial (SMS via notifications) | Have                             | Have                         | N5                  |
-| Calls                                   | Missing                      | Missing                         | Have                             | Have                         | N6                  |
+| Calls                                   | Have (notice, dial, history) | Missing                         | Have                             | Have                         | —                   |
 | Timeline / activity log                 | Missing                      | Missing                         | Partial                          | Have                         | Later Timeline v1   |
 | Connection diagnostics                  | Partial (RTT)                | Partial                         | Partial                          | Have (Connection Doctor)     | Later Doctor        |
 | Two-way folder sync + conflicts         | Partial (one-way each way)   | Missing                         | Missing                          | Have                         | Later two-way sync  |
@@ -391,21 +391,24 @@ databases. MMS attachments ride existing `file_*`. Document this limit in
 `docs/architecture.md` and `docs/protocol.md`. Denied SMS permission degrades
 to the notification inbox only. Native rebuild.
 
-### N6. Calls v1 + Telecom spike — **L**
+### N6. Calls v1 + Telecom spike — **L** — done
 
-Time-box a spike (notes in this file) on answer/decline via `TelecomManager` /
-connection service **without** becoming the default dialer. Committed v1 ships
-regardless:
+**Telecom spike verdict (2026-12-31):** answer/decline without becoming the
+default dialer is **not available** on Android 10+. `TelecomManager.acceptRingingCall`
+and `endCall` are deprecated in API 29; `MODIFY_PHONE_STATE` is system-only;
+`InCallService` requires `RoleManager.ROLE_DIALER`. This app does not take
+the default-dialer role. v1 therefore ships without answer/decline/hangup.
 
-- incoming-call mirror payload `call_state` (number / name / direction);
-- PC toast with decline-callback only where the OS allows it;
+Shipped v1:
+
+- incoming-call mirror payload `call_state` (number / name / direction / state);
+- PC toast (notice only — no decline callback);
 - PC dial-out (`POST /v1/call` in `control.rs` → phone `ACTION_CALL` intent,
   `CALL_PHONE` runtime permission);
 - recent-calls list from the `CallLog` provider.
 
 No audio routing over Sync. Call signalling is LAN-first; text `call_state`
-may fall back to the relay. If the spike fails, v1 still ships notify +
-dial-out + history. Native rebuild.
+may fall back to the relay. Native rebuild.
 
 ### N7. Resumable transfers, bandwidth caps and scheduling — **M/L** (promoted C4) — done
 
@@ -471,7 +474,7 @@ Completed A1–A6, B1, B2, B5, C3, and C5 are omitted here; they remain in Done.
 | 3     | N3 Notification actions     | done   | notification_reply + invx-notify | yes                   |
 | 4     | N4 Photos browser + backup  | done   | file_* + folder-sync ledger      | list/status only      |
 | 5     | N5 Messages inbox v1        | L      | notification reply path          | yes                   |
-| 6     | N6 Calls v1 + Telecom spike | L      | notifications + phone intents    | yes                   |
+| 6     | N6 Calls v1 + Telecom spike | done   | notifications + phone intents    | yes                   |
 | 7     | N7 Resumable transfers      | M/L    | file_offer / file_chunk          | yes (offset/ACK)      |
 | 8     | Connection Doctor           | S/M    | ping/RTT/status                  | no                    |
 | 9     | Timeline v1                 | M      | history / files / notifications  | no                    |
