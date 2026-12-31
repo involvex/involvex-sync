@@ -7,8 +7,6 @@ phone controls), KDE Connect power-user features second.
 
 ## Now
 
-- [ ] N6. Calls v1 + Telecom spike
-
 ## Later
 
 - [ ] N2b. Camera photo / scan (B3 camera half)
@@ -32,6 +30,7 @@ phone controls), KDE Connect power-user features second.
 
 ## Done
 
+- [x] N6. Calls v1 + Telecom spike
 - [x] N5. Messages inbox v1 (SMS/MMS + chat notifications)
 - [x] N4. Photos browser + photo backup
 - [x] N3. Notification actions, dismiss sync, OTP copy

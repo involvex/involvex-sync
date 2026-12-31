@@ -14,10 +14,10 @@ isync status
 
 ## Global flags
 
-| Flag                   | Meaning                                                                                                                                                                                                                    |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--json`               | Machine-readable JSON for `status`, `peers`, `notes list`, `clipboard history`, `media`, `phone`, `messages`. It may appear **anywhere** in the command line (`isync --json peers` and `isync peers --json` are the same). |
-| `--help`, `-h`, `help` | Print usage and exit 0. Bare `isync` prints usage and exits 1.                                                                                                                                                             |
+| Flag                   | Meaning                                                                                                                                                                                                                             |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--json`               | Machine-readable JSON for `status`, `peers`, `notes list`, `clipboard history`, `media`, `phone`, `messages`, `calls`. It may appear **anywhere** in the command line (`isync --json peers` and `isync peers --json` are the same). |
+| `--help`, `-h`, `help` | Print usage and exit 0. Bare `isync` prints usage and exits 1.                                                                                                                                                                      |
 
 Exit codes: `0` success · `1` usage error or a failed request · `2` desktop
 app not reachable on `127.0.0.1:17392` (start involvex Sync first).
@@ -85,12 +85,15 @@ isync find                       # ring the phone (find-phone overlay)
 isync speak "hello from PC"      # phone TTS (needs the phone's Termux opt-in; stdin works too)
 ```
 
-### Messages, media, phone quick controls
+### Messages, calls, media, phone quick controls
 
 ```bash
 isync messages                          # list phone SMS/MMS threads (+ chat notifications)
 isync --json messages
 isync messages send 5550100 "hi"        # send an SMS (phone opt-ins required)
+isync calls                             # list recent phone calls (refreshes first)
+isync --json calls
+isync call 5550100                      # dial a number on the phone
 isync media                             # now playing on the phone
 isync --json media
 isync media play|pause|play_pause|next|prev|volume_up|volume_down
@@ -105,7 +108,9 @@ isync phone brightness <0-100>
 
 These buttons fail closed: without the matching phone opt-in (and Android
 grants for DND/brightness) they report an error instead of silently doing
-nothing.
+nothing. `calls`/`call` additionally need **Share calls with PC** on the
+phone and **Show phone calls** on the desktop; answering/declining stays on
+the phone and no call audio is streamed.
 
 ### Keyboard, screenshot, mirror
 
@@ -151,7 +156,8 @@ this reference are generated from one command tree
 ## Requires the desktop app?
 
 `status`, `show`, `peers`, `peer use`, `notes`, `file`, `remote`, `share`,
-`find`, `speak`, `messages`, `media`, `phone`, `keyboard`, `screenshot`,
+`find`, `speak`, `messages`, `calls`, `call`, `media`, `phone`, `keyboard`,
+`screenshot`,
 `mirror`, `escrcpy`, and `clipboard push/history/resend` need the app
 running. `clipboard get/set` and `completions` work without it. If the app
 is not reachable the CLI exits with code `2` and prints the loopback URL it

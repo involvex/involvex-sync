@@ -30,6 +30,25 @@ pub struct ControlSnapshot {
     pub phone_quick_state: Option<ControlPhoneQuickState>,
     #[serde(default)]
     pub messages: Vec<ControlMessageThread>,
+    #[serde(default)]
+    pub calls: Vec<ControlCallRow>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlCallRow {
+    pub id: String,
+    pub number: String,
+    pub name: String,
+    pub date: i64,
+    pub duration_sec: i64,
+    pub kind: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CallDialBody {
+    number: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -474,6 +493,51 @@ async fn handle(
                     400,
                     "application/json",
                     r#"{"ok":false,"error":"body must be JSON {action, percent?}"}"#.into(),
+                ),
+            }
+        }
+        ("GET", "/v1/calls") => {
+            let calls = snap.lock().calls.clone();
+            (
+                200,
+                "application/json",
+                serde_json::to_string(&calls).unwrap_or_else(|_| "[]".into()),
+            )
+        }
+        ("POST", "/v1/calls") => {
+            let _ = app.emit("isync-calls", "");
+            (202, "application/json", r#"{"ok":true}"#.into())
+        }
+        ("POST", "/v1/call") => {
+            let trimmed = body.trim();
+            match serde_json::from_str::<CallDialBody>(trimmed) {
+                Ok(parsed) => {
+                    let number = parsed.number.trim().to_string();
+                    let compact: String = number
+                        .chars()
+                        .filter(|c| *c != ' ' && *c != '(' && *c != ')' && *c != '.' && *c != '-')
+                        .collect();
+                    let digits = compact.strip_prefix('+').unwrap_or(&compact);
+                    if number.is_empty()
+                        || digits.len() < 3
+                        || digits.len() > 20
+                        || !digits.chars().all(|c| c.is_ascii_digit())
+                    {
+                        (
+                            400,
+                            "application/json",
+                            r#"{"ok":false,"error":"number must be a dialable phone number"}"#.into(),
+                        )
+                    } else {
+                        let payload = serde_json::json!({ "number": number }).to_string();
+                        let _ = app.emit("isync-call", payload);
+                        (202, "application/json", r#"{"ok":true}"#.into())
+                    }
+                }
+                Err(_) => (
+                    400,
+                    "application/json",
+                    r#"{"ok":false,"error":"body must be JSON {number}"}"#.into(),
                 ),
             }
         }

@@ -51,10 +51,16 @@ import {
   messageSendResultBody,
   messageStatusBody,
   messageThreadBody,
+  callDialResultBody,
+  callHistoryBody,
+  callStateBody,
+  callStatusBody,
   sanitizeMessageListRequest,
   sanitizeMessageMmsFetch,
   sanitizeMessageSend,
   sanitizeMessageThreadRequest,
+  sanitizeCallDial,
+  sanitizeCallHistoryRequest,
   sanitizeMediaState,
   sanitizePhoneQuickState,
   sanitizePhotoFetch,
@@ -66,6 +72,8 @@ import {
   type MessageMmsFetchPayload,
   type MessageSendPayload,
   type MessageThreadRequestPayload,
+  type CallDialPayload,
+  type CallHistoryRequestPayload,
   type MediaControlAction,
   type MediaStateFields,
   type PhoneControlAction,
@@ -230,6 +238,11 @@ export type SessionHandlers = {
     fetch: MessageMmsFetchPayload,
     from: string,
   ) => void | Promise<void>;
+  onCallHistoryRequest?: (
+    request: CallHistoryRequestPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onCallDial?: (dial: CallDialPayload, from: string) => void | Promise<void>;
   onKeyboardText?: (text: string) => void | Promise<void>;
   onKeyboardKey?: (key: KeyboardKeyId) => void | Promise<void>;
   onFindPhone?: (durationMs: number) => void | Promise<void>;
@@ -1366,6 +1379,30 @@ export class MobileSession {
       case "message_send_result":
         this.handlers.onLog(`recv ${payload.type}`);
         break;
+      case "call_history_request": {
+        const clean = sanitizeCallHistoryRequest(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid call_history_request");
+          break;
+        }
+        await this.handlers.onCallHistoryRequest?.(clean, body.from);
+        break;
+      }
+      case "call_dial": {
+        const clean = sanitizeCallDial(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid call_dial");
+          break;
+        }
+        await this.handlers.onCallDial?.(clean, body.from);
+        break;
+      }
+      case "call_status":
+      case "call_state":
+      case "call_history":
+      case "call_dial_result":
+        this.handlers.onLog(`recv ${payload.type}`);
+        break;
       case "notification_reply": {
         const notificationKey =
           typeof payload.notificationKey === "string"
@@ -2086,6 +2123,59 @@ export class MobileSession {
     const body = messageSendResultBody(this.local.deviceId, result, targetId);
     if (!body) return;
     this.sendFrameTo(targetId, body);
+  }
+
+  sendCallHistory(
+    list: Parameters<typeof callHistoryBody>[1],
+    toDeviceId?: string,
+  ): void {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("not connected");
+    const body = callHistoryBody(this.local.deviceId, list, targetId);
+    if (!body) throw new Error("invalid call history");
+    if (!this.sendFrameTo(targetId, body)) {
+      throw new Error("call history peer offline");
+    }
+  }
+
+  sendCallDialResult(
+    result: { requestId: string; ok: boolean; error?: string },
+    toDeviceId?: string,
+  ): void {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) return;
+    const body = callDialResultBody(this.local.deviceId, result, targetId);
+    if (!body) return;
+    this.sendFrameTo(targetId, body);
+  }
+
+  sendCallStatus(status: {
+    enabled: boolean;
+    denied: boolean;
+    canDial: boolean;
+    ts?: number;
+  }): void {
+    const body = callStatusBody(this.local.deviceId, {
+      ...status,
+      ts: status.ts ?? Date.now(),
+    });
+    if (!body) return;
+    this.broadcastFrame(body);
+  }
+
+  sendCallState(state: {
+    state: "idle" | "ringing" | "offhook";
+    direction: "in" | "out";
+    number: string;
+    name: string;
+    ts?: number;
+  }): void {
+    const body = callStateBody(this.local.deviceId, {
+      ...state,
+      ts: state.ts ?? Date.now(),
+    });
+    if (!body) return;
+    this.broadcastFrame(body);
   }
 
   sendMessageStatus(status: {

@@ -65,7 +65,9 @@ Details for several devices, folders, and the relay:
   both ways, phone photos browser + backup, MMS attachments.
 - **Phone integration** — mirrored notifications with reply/action/dismiss,
   media-session control, phone quick controls (torch, DND, ringer, volume,
-  brightness), SMS/MMS inbox, find-phone, speak-on-phone.
+  brightness), SMS/MMS inbox, calls inbox (recent calls, dial from the PC —
+  answer/decline stay on the phone, no call audio), find-phone,
+  speak-on-phone.
 - **Notes & vault** — end-to-end encrypted notes and secrets shared across
   every paired host.
 - **Away from home** — a Cloudflare Durable Object relay forwards opaque
