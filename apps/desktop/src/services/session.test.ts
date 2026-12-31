@@ -166,6 +166,11 @@ function harness(
       list: { requestId: string; total: number },
       from: string,
     ) => void;
+    onCallHistory: (
+      list: { requestId: string; total: number },
+      from: string,
+    ) => void;
+    onCallState: (state: { state: string }, from: string) => void;
   }>,
 ) {
   const logs: string[] = [];
@@ -194,6 +199,8 @@ function harness(
     ...(extras?.onMessageThread
       ? { onMessageThread: extras.onMessageThread }
       : {}),
+    ...(extras?.onCallHistory ? { onCallHistory: extras.onCallHistory } : {}),
+    ...(extras?.onCallState ? { onCallState: extras.onCallState } : {}),
   });
   return { session, logs, clips, desk };
 }
@@ -1725,6 +1732,130 @@ describe("message payloads", () => {
       requestId: "mf-1",
       messageId: "44",
     });
+  });
+});
+
+describe("call payloads", () => {
+  test("sends call_history_request and forwards a sanitized call_history", async () => {
+    const lists: Array<{ requestId: string; total: number }> = [];
+    const { session, desk } = harness({
+      onCallHistory: (list) => {
+        lists.push({ requestId: list.requestId, total: list.total });
+      },
+    });
+    const phone = generateDeviceKeys();
+    session.setPeers([peer(phone, "Phone")]);
+    session.setActivePeer(phone.deviceId);
+    await identifyOn(session, phone, desk, 4);
+    await session.sendCallHistoryRequest(
+      { requestId: "ch-1", offset: 0, limit: 12 },
+      phone.deviceId,
+    );
+    expect(sent).toHaveLength(1);
+    const outbound = parseFrame(sent[0]?.message ?? "");
+    expect(outbound).not.toBeNull();
+    if (!outbound) return;
+    const openedOut = decryptFrame(outbound, phone, peerKeys(desk));
+    expect(openedOut.ok).toBe(true);
+    if (!openedOut.ok) return;
+    expect(openedOut.body.payload).toMatchObject({
+      type: "call_history_request",
+      requestId: "ch-1",
+      limit: 12,
+    });
+
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "calls-1",
+            from: phone.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "call_history",
+              requestId: "ch-1",
+              calls: [
+                {
+                  id: "4",
+                  number: "5550100",
+                  name: "Ada",
+                  date: 1,
+                  durationSec: 3,
+                  kind: "missed",
+                },
+              ],
+              total: 1,
+            },
+          },
+          phone,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(lists).toEqual([{ requestId: "ch-1", total: 1 }]);
+  });
+
+  test("drops stale call_state and forwards a fresh one", async () => {
+    const states: string[] = [];
+    const { session, desk } = harness({
+      onCallState: (state) => {
+        states.push(state.state);
+      },
+    });
+    const phone = generateDeviceKeys();
+    session.setPeers([peer(phone, "Phone")]);
+    session.setActivePeer(phone.deviceId);
+    await identifyOn(session, phone, desk, 4);
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "cs-stale",
+            from: phone.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "call_state",
+              state: "ringing",
+              direction: "in",
+              number: "5550100",
+              name: "Ada",
+              ts: Date.now() - 180_000,
+            },
+          },
+          phone,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(states).toEqual([]);
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "cs-fresh",
+            from: phone.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "call_state",
+              state: "ringing",
+              direction: "in",
+              number: "5550100",
+              name: "Ada",
+              ts: Date.now(),
+            },
+          },
+          phone,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(states).toEqual(["ringing"]);
   });
 });
 

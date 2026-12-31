@@ -96,6 +96,7 @@
       "./modules/invx-notify/app.plugin.js",
       "./modules/invx-photos/app.plugin.js",
       "./modules/invx-sms/app.plugin.js",
+      "./modules/invx-calls/app.plugin.js",
       "./modules/invx-ime/app.plugin.js",
       "./modules/invx-a11y/app.plugin.js",
       "./modules/invx-clipboard/app.plugin.js",

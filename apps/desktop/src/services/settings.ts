@@ -91,6 +91,8 @@ export type DesktopSettings = {
   photoBackupDir: string;
   /** Show the Messages tab and request SMS threads. Default false. */
   showPhoneMessages: boolean;
+  /** Show the Calls tab, call toast, and recent-calls list. Default false. */
+  showPhoneCalls: boolean;
 };
 
 export const RELAY_FILE_RATE_PRESETS: readonly number[] = [
@@ -133,6 +135,7 @@ const defaults: DesktopSettings = {
   photoBackupEnabled: false,
   photoBackupDir: "",
   showPhoneMessages: false,
+  showPhoneCalls: false,
 };
 
 function parseTheme(value: unknown): ThemePreference {

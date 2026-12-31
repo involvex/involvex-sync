@@ -22,6 +22,10 @@ import {
   type MessageSendResultPayload,
   type MessageStatusPayload,
   type MessageThreadPayload,
+  type CallDialResultPayload,
+  type CallHistoryPayload,
+  type CallStatePayload,
+  type CallStatusPayload,
   type FileTransferPurpose,
   type RemoteShell,
   type SecretDeletePayload,
@@ -76,6 +80,13 @@ import {
   messageMmsFetchBody,
   messageSendBody,
   messageThreadRequestBody,
+  callDialBody,
+  callHistoryRequestBody,
+  sanitizeCallDialResult,
+  sanitizeCallHistory,
+  sanitizeCallState,
+  sanitizeCallStatus,
+  isFreshCallState,
   sanitizeMessageIncoming,
   sanitizeMessageSendResult,
   sanitizeMessageStatus,
@@ -200,6 +211,19 @@ export type SessionHandlers = {
   ) => void | Promise<void>;
   onMessageSendResult?: (
     result: MessageSendResultPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onCallStatus?: (
+    status: CallStatusPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onCallState?: (state: CallStatePayload, from: string) => void | Promise<void>;
+  onCallHistory?: (
+    list: CallHistoryPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onCallDialResult?: (
+    result: CallDialResultPayload,
     from: string,
   ) => void | Promise<void>;
   onNotificationMirror?: (
@@ -1342,6 +1366,46 @@ export class SyncSession {
       case "message_mms_fetch":
         this.handlers.onLog(`drop: ${payload.type} is phone-only`);
         break;
+      case "call_state": {
+        const clean = sanitizeCallState(payload);
+        if (!clean || !isFreshCallState(clean.ts)) {
+          this.handlers.onLog("drop: stale or invalid call_state");
+          break;
+        }
+        await this.handlers.onCallState?.(clean, body.from);
+        break;
+      }
+      case "call_status": {
+        const clean = sanitizeCallStatus(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid call_status");
+          break;
+        }
+        await this.handlers.onCallStatus?.(clean, body.from);
+        break;
+      }
+      case "call_history": {
+        const clean = sanitizeCallHistory(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid call_history");
+          break;
+        }
+        await this.handlers.onCallHistory?.(clean, body.from);
+        break;
+      }
+      case "call_dial_result": {
+        const clean = sanitizeCallDialResult(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid call_dial_result");
+          break;
+        }
+        await this.handlers.onCallDialResult?.(clean, body.from);
+        break;
+      }
+      case "call_history_request":
+      case "call_dial":
+        this.handlers.onLog(`drop: ${payload.type} is phone-only`);
+        break;
       default:
         this.handlers.onLog("drop: unknown payload");
     }
@@ -1876,6 +1940,32 @@ export class SyncSession {
     if (!peer) throw new Error("unknown peer");
     const body = messageMmsFetchBody(this.local.deviceId, fetch, targetId);
     if (!body) throw new Error("invalid mms fetch");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  async sendCallHistoryRequest(
+    request: { requestId: string; offset?: number; limit?: number },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = callHistoryRequestBody(this.local.deviceId, request, targetId);
+    if (!body) throw new Error("invalid call history request");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  async sendCallDial(
+    dial: { requestId: string; number: string },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = callDialBody(this.local.deviceId, dial, targetId);
+    if (!body) throw new Error("invalid call dial");
     await this.sendEncryptedTo(targetId, peer, body);
   }
 

@@ -1,7 +1,7 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import Constants from "expo-constants";
 import { useEffect, useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Linking, Pressable, Text, TextInput, View } from "react-native";
 import {
   isA11yServiceGranted,
   openAccessibilitySettings,
@@ -31,6 +31,10 @@ import {
   requestPhotoPermission,
 } from "../../modules/invx-photos/src";
 import { requestSmsPermission } from "../../modules/invx-sms/src";
+import {
+  getCallPermissionState,
+  requestCallPermission,
+} from "../../modules/invx-calls/src";
 import {
   parseClipboardHistoryMax,
   parseRelayFileBytesPerSec,
@@ -116,6 +120,7 @@ export function SettingsScreen({ onBack }: Props) {
   });
   const [policyGranted, setPolicyGranted] = useState(false);
   const [writeSettingsGranted, setWriteSettingsGranted] = useState(false);
+  const [callAccessDenied, setCallAccessDenied] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -131,6 +136,18 @@ export function SettingsScreen({ onBack }: Props) {
       clearInterval(id);
     };
   }, [appSettings.shizukuClipboardEnabled, appSettings.autoClipboardSync]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getCallPermissionState().then((perm) => {
+      if (!cancelled) {
+        setCallAccessDenied(!perm.stateGranted && !perm.logGranted);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [appSettings.callsEnabled]);
 
   useEffect(() => {
     let cancelled = false;
@@ -544,6 +561,50 @@ export function SettingsScreen({ onBack }: Props) {
               }}
             />
           </View>
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Share calls with PC</Text>
+              <Text style={styles.mono}>
+                Let the PC see ringing/active calls, recent CallLog history, and
+                dial out. No call audio. Answer/decline needs the default phone
+                app, which this Sync client does not take over.
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.callsEnabled}
+              accessibilityLabel="Share calls with PC"
+              onValueChange={(next) => {
+                void (async () => {
+                  if (next) {
+                    const perm = await requestCallPermission();
+                    setCallAccessDenied(!perm.stateGranted && !perm.logGranted);
+                    if (!perm.stateGranted && !perm.logGranted) {
+                      log(
+                        "call access denied — enable phone permissions in system settings",
+                      );
+                    }
+                  }
+                  const saved = await saveAppSettings({
+                    callsEnabled: next,
+                  });
+                  setAppSettings(saved);
+                  log(next ? "calls on" : "calls off");
+                })();
+              }}
+            />
+          </View>
+          {appSettings.callsEnabled && callAccessDenied ? (
+            <Pressable
+              style={styles.linkBtn}
+              onPress={() => {
+                void Linking.openSettings();
+              }}
+            >
+              <Text style={styles.linkText}>
+                Open system settings for phone / call log / dial
+              </Text>
+            </Pressable>
+          ) : null}
           {appSettings.phoneQuickControlsEnabled && !writeSettingsGranted ? (
             <Pressable
               style={styles.linkBtn}

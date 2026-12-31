@@ -56,7 +56,7 @@ Usage:
 Global flags:
   --json                       Machine-readable JSON for status / peers /
                                notes list / clipboard history / media / phone /
-                               messages
+                               messages / calls
 
 Commands:
   isync status                 Desktop + peer status
@@ -79,6 +79,8 @@ Commands:
   isync speak [text]           Speak text on the phone (stdin if no text)
   isync messages               List phone SMS/MMS threads
   isync messages send <number> <text>
+  isync calls                  List recent phone calls
+  isync call <number>          Dial a number on the phone
   isync media                  Show phone now playing
   isync media play|pause|next|prev|play_pause|volume_up|volume_down
   isync phone                  Show phone torch / DND / ringer / volume / brightness
@@ -95,7 +97,7 @@ Commands:
   isync completions powershell|pwsh|bash|zsh
                                Print a shell completion script
 
-Requires the desktop app running for share / push / find / speak / media / messages / phone / keyboard / screenshot /
+Requires the desktop app running for share / push / find / speak / media / messages / calls / call / phone / keyboard / screenshot /
 mirror / escrcpy / peers / notes / file / remote / status.
 completions prints a script and does not need the desktop app.
 `);
@@ -365,6 +367,63 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     console.log("sms send requested");
+    return;
+  }
+
+  if (cmd === "calls") {
+    await requireDesktop();
+    const refresh = await control("POST", "/v1/calls");
+    if (refresh.status >= 400) {
+      console.error(refresh.text);
+      process.exit(1);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const { status, text } = await control("GET", "/v1/calls");
+    if (status >= 400) {
+      console.error(text);
+      process.exit(1);
+    }
+    if (json) {
+      console.log(text);
+      return;
+    }
+    try {
+      const rows = JSON.parse(text) as Array<{
+        name?: string;
+        number?: string;
+        kind?: string;
+      }>;
+      if (!Array.isArray(rows) || rows.length === 0) {
+        console.log("no phone calls");
+        return;
+      }
+      for (const row of rows) {
+        const who = (row.name || row.number || "?").trim();
+        console.log(`${row.kind ?? "call"} · ${who}`);
+      }
+    } catch {
+      console.log(text);
+    }
+    return;
+  }
+
+  if (cmd === "call") {
+    await requireDesktop();
+    const number = (sub ?? rest[0] ?? "").trim();
+    if (!number) {
+      console.error("usage: isync call <number>");
+      process.exit(1);
+    }
+    const { status, text } = await control(
+      "POST",
+      "/v1/call",
+      JSON.stringify({ number }),
+    );
+    if (status >= 400) {
+      console.error(text);
+      process.exit(1);
+    }
+    console.log("call dial requested");
     return;
   }
 
