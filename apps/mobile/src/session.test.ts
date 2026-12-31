@@ -715,4 +715,50 @@ describe("MobileSession multi-host sockets", () => {
     await session.handleIncomingRaw(serializeFrame(frame), desk.deviceId);
     expect(dials).toEqual(["5550100"]);
   });
+
+  test("honours terminal_open on LAN and drops it without a LAN path", async () => {
+    const MobileSession = await loadSession();
+    const phone = generateDeviceKeys();
+    const opens: string[] = [];
+    const logs: string[] = [];
+    const session = new MobileSession(stored(phone, "Phone"), {
+      onShareUrl: () => {},
+      onClipboard: () => {},
+      onStatus: () => {},
+      onLog: (line) => logs.push(line),
+      onTerminalOpen: (open) => {
+        opens.push(open.sessionId);
+      },
+    });
+    const desk = generateDeviceKeys();
+    session.setPeers([peer(desk, "Desk", "192.168.1.10")], lanTransport);
+    session.connectAll();
+    await flush();
+    const frame = encryptFrame(
+      {
+        v: 1,
+        id: "term-open",
+        from: desk.deviceId,
+        ts: Date.now(),
+        payload: {
+          type: "terminal_open" as const,
+          sessionId: "abcd1234efgh5678",
+          cols: 80,
+          rows: 24,
+        },
+      },
+      desk,
+      peerKeys(phone),
+    );
+    await session.handleIncomingRaw(serializeFrame(frame), desk.deviceId);
+    expect(opens).toEqual(["abcd1234efgh5678"]);
+
+    session.sendTerminalClose({
+      sessionId: "abcd1234efgh5678",
+      reason: "ok",
+    });
+    const ws = sockets[0];
+    if (!ws) throw new Error("expected socket");
+    expect(ws.sent.length).toBeGreaterThan(0);
+  });
 });

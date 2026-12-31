@@ -129,10 +129,18 @@ import {
   readSharedFileBase64,
 } from "../modules/invx-share/src";
 import {
+  addTerminalClosedListener,
+  addTerminalDataListener,
+  closeTermuxTerminal,
+  connectTermuxTerminal,
   isTermuxInstalled,
+  launchTermuxTerminalDaemon,
+  resizeTermuxTerminal,
+  sendTermuxTerminalInput,
   startTermuxRunCommand,
   TERMUX_SETUP_HINT,
 } from "../modules/invx-termux/src";
+import { terminalDaemonSpec } from "./termuxTerminal";
 import {
   appendClipboardHistory,
   applyPeerHistoryDelete,
@@ -495,6 +503,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const a11yReceiveRef = useRef(false);
   const a11yGrantedRef = useRef(false);
   const appSettingsRef = useRef(appSettings);
+  const terminalSessionRef = useRef<{
+    sessionId: string;
+    peerDeviceId: string;
+  } | null>(null);
   const findTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pairTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pairingPhaseRef = useRef<"idle" | "connecting" | "waiting" | "confirm">(
@@ -1107,6 +1119,97 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           .join("\n");
         setCmdOutput(text);
         log(`pc result: ${result.ok ? "ok" : "fail"}`);
+      },
+      onTerminalOpen: async (open, from) => {
+        const replyClose = (reason: string) => {
+          try {
+            sessionRef.current?.sendTerminalClose(
+              { sessionId: open.sessionId, reason },
+              from,
+            );
+          } catch (e) {
+            log(`terminal close reply failed: ${String(e)}`);
+          }
+        };
+        if (!appSettingsRef.current.allowRemoteTerminal) {
+          log("remote terminal denied");
+          replyClose("remote terminal disabled on phone");
+          return;
+        }
+        if (terminalSessionRef.current) {
+          replyClose("terminal already in use");
+          return;
+        }
+        try {
+          await closeTermuxTerminal();
+          await launchTermuxTerminalDaemon(terminalDaemonSpec());
+          await connectTermuxTerminal();
+          await resizeTermuxTerminal(open.cols, open.rows);
+          terminalSessionRef.current = {
+            sessionId: open.sessionId,
+            peerDeviceId: from,
+          };
+          log(`terminal open ${open.sessionId}`);
+        } catch (e) {
+          terminalSessionRef.current = null;
+          await closeTermuxTerminal();
+          const msg = String(e);
+          const reason = /python|connect|17394/i.test(msg)
+            ? `${msg} Install python in Termux: pkg install python. ${TERMUX_SETUP_HINT}`
+            : `${msg} ${TERMUX_SETUP_HINT}`;
+          replyClose(reason.slice(0, 200));
+          log(`terminal open failed: ${msg}`);
+        }
+      },
+      onTerminalData: async (data, from) => {
+        const live = terminalSessionRef.current;
+        if (
+          !live ||
+          live.sessionId !== data.sessionId ||
+          live.peerDeviceId !== from
+        ) {
+          return;
+        }
+        try {
+          await sendTermuxTerminalInput(data.data);
+        } catch (e) {
+          log(`terminal input failed: ${String(e)}`);
+        }
+      },
+      onTerminalResize: async (resize, from) => {
+        const live = terminalSessionRef.current;
+        if (
+          !live ||
+          live.sessionId !== resize.sessionId ||
+          live.peerDeviceId !== from
+        ) {
+          return;
+        }
+        try {
+          await resizeTermuxTerminal(resize.cols, resize.rows);
+        } catch (e) {
+          log(`terminal resize failed: ${String(e)}`);
+        }
+      },
+      onTerminalClose: async (close, from) => {
+        const live = terminalSessionRef.current;
+        if (
+          !live ||
+          live.sessionId !== close.sessionId ||
+          live.peerDeviceId !== from
+        ) {
+          return;
+        }
+        terminalSessionRef.current = null;
+        await closeTermuxTerminal();
+        log(`terminal closed ${close.reason ?? ""}`.trim());
+      },
+      onPeerSocketClosed: async (deviceId) => {
+        const live = terminalSessionRef.current;
+        if (!live || live.peerDeviceId !== deviceId) return;
+        terminalSessionRef.current = null;
+        await closeTermuxTerminal();
+        log("terminal closed (peer socket dropped)");
       },
       onKeyboardText: async (text) => {
         if (imeReceiveRef.current && imeActiveRef.current) {
@@ -1759,6 +1862,58 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       relayBytesPerSec: appSettings.relayFileBytesPerSec,
     });
   }, [session, appSettings.fileLanOnly, appSettings.relayFileBytesPerSec]);
+
+  useEffect(() => {
+    const dataSub = addTerminalDataListener((data) => {
+      const live = terminalSessionRef.current;
+      if (!live) return;
+      try {
+        sessionRef.current?.sendTerminalData(
+          { sessionId: live.sessionId, data },
+          live.peerDeviceId,
+        );
+      } catch (e) {
+        log(`terminal output send failed: ${String(e)}`);
+      }
+    });
+    const closeSub = addTerminalClosedListener((reason) => {
+      const live = terminalSessionRef.current;
+      if (!live) return;
+      terminalSessionRef.current = null;
+      try {
+        sessionRef.current?.sendTerminalClose(
+          { sessionId: live.sessionId, reason },
+          live.peerDeviceId,
+        );
+      } catch {
+        /* peer may already be gone */
+      }
+      log(`terminal daemon closed: ${reason}`);
+    });
+    return () => {
+      dataSub.remove();
+      closeSub.remove();
+    };
+  }, [log]);
+
+  useEffect(() => {
+    if (appSettings.allowRemoteTerminal) return;
+    const live = terminalSessionRef.current;
+    if (!live) return;
+    terminalSessionRef.current = null;
+    void closeTermuxTerminal();
+    try {
+      sessionRef.current?.sendTerminalClose(
+        {
+          sessionId: live.sessionId,
+          reason: "remote terminal disabled on phone",
+        },
+        live.peerDeviceId,
+      );
+    } catch {
+      /* ignore */
+    }
+  }, [appSettings.allowRemoteTerminal]);
 
   useEffect(() => {
     if (!session) return;

@@ -36,6 +36,11 @@ export type MobileAppSettings = {
    * Default false.
    */
   allowRemoteTermux: boolean;
+  /**
+   * Allow the PC to open an interactive Termux PTY. Separate from
+   * allowRemoteTermux. Default false. LAN only.
+   */
+  allowRemoteTerminal: boolean;
   /** Share now-playing metadata and accept PC media controls. Default false. */
   mediaControlEnabled: boolean;
   /** Accept PC torch / DND / ringer / volume / brightness controls. Default false. */
@@ -101,6 +106,7 @@ export const defaultMobileAppSettings: MobileAppSettings = {
   incomingFilesUri: "",
   incomingFilesLabel: "",
   allowRemoteTermux: false,
+  allowRemoteTerminal: false,
   mediaControlEnabled: false,
   phoneQuickControlsEnabled: false,
   photosEnabled: false,
@@ -168,6 +174,10 @@ export async function loadAppSettings(): Promise<MobileAppSettings> {
         typeof parsed.allowRemoteTermux === "boolean"
           ? parsed.allowRemoteTermux
           : defaults.allowRemoteTermux,
+      allowRemoteTerminal:
+        typeof parsed.allowRemoteTerminal === "boolean"
+          ? parsed.allowRemoteTerminal
+          : defaults.allowRemoteTerminal,
       mediaControlEnabled:
         typeof parsed.mediaControlEnabled === "boolean"
           ? parsed.mediaControlEnabled
@@ -265,6 +275,10 @@ export async function saveAppSettings(
       typeof patch.allowRemoteTermux === "boolean"
         ? patch.allowRemoteTermux
         : current.allowRemoteTermux,
+    allowRemoteTerminal:
+      typeof patch.allowRemoteTerminal === "boolean"
+        ? patch.allowRemoteTerminal
+        : current.allowRemoteTerminal,
     mediaControlEnabled:
       typeof patch.mediaControlEnabled === "boolean"
         ? patch.mediaControlEnabled
