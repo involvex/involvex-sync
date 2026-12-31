@@ -30,7 +30,8 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `notification_dismissed`, `keyboard_text`, `keyboard_key`, `keyboard_status`,
 `find_phone`, `speak_text`, `remote_command`, `remote_command_result`,
 `adb_screencap_request`,
-`screen_stream`, `note_upsert`, `note_delete`, `secret_upsert`,
+`screen_stream`, `terminal_open`, `terminal_data`, `terminal_resize`,
+`terminal_close`, `note_upsert`, `note_delete`, `secret_upsert`,
 `secret_delete`, `vault_key_share`, `clipboard_history_upsert`,
 `clipboard_history_delete`, `device_status`, `media_state`, `media_control`,
 `phone_control`, `phone_quick_state`, `photo_list_request`, `photo_list`,
@@ -131,6 +132,27 @@ engine (`MAX_SPEAK_TEXT_CHARS` = 500). Empty text is dropped. The phone
 honours the frame only when **Allow remote Termux** is on — the same opt-in
 as `remote_command` with `shell: "termux"`. Desktop Send and `isync speak`
 use this payload.
+
+Interactive remote terminal (`terminal_open` / `terminal_data` /
+`terminal_resize` / `terminal_close`): PC → phone Termux PTY. Separate from
+one-shot `remote_command`. Both the phone **Allow remote terminal** and the
+desktop **Show phone terminal** gates default off. Frames travel **LAN
+only** — session layers on both sides refuse a relay path, the same way
+two-way folder-sync bytes stay off the relay. Older peers drop unknown
+types.
+
+| Type              | Direction  | Fields                                                                                      |
+| ----------------- | ---------- | ------------------------------------------------------------------------------------------- |
+| `terminal_open`   | PC → phone | `{ sessionId, cols, rows }`                                                                 |
+| `terminal_data`   | both       | `{ sessionId, data }` — base64 of raw PTY bytes, ≤ `MAX_TERMINAL_DATA_BYTES` (8192) decoded |
+| `terminal_resize` | PC → phone | `{ sessionId, cols, rows }`                                                                 |
+| `terminal_close`  | both       | `{ sessionId, reason? }` (`reason` ≤ 200 chars)                                             |
+
+`sessionId` is 8–64 characters. `cols` / `rows` are integers 1–1000. One
+live terminal per phone. The phone launches a one-shot Python PTY daemon
+inside InVx Termux (`pkg install python`) that listens on loopback
+`127.0.0.1:17394` only. Native rebuild required after pulling `invx-termux`
+terminal changes.
 
 `notification_mirror`: phone → desktop. Title/body (caps 200 / 500), optional
 `packageName` and `when`. Newer phones may also send `notificationKey`

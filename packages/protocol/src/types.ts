@@ -74,7 +74,11 @@ export type MessageType =
   | "call_history_request"
   | "call_history"
   | "call_dial"
-  | "call_dial_result";
+  | "call_dial_result"
+  | "terminal_open"
+  | "terminal_data"
+  | "terminal_resize"
+  | "terminal_close";
 
 /** Max decoded file size for legacy single-shot base64 transfer (2 MiB). */
 export const MAX_FILE_TRANSFER_BYTES = 2 * 1024 * 1024;
@@ -516,6 +520,51 @@ export type RemoteCommandResultPayload = {
   exitCode?: number;
   stdout: string;
   stderr: string;
+};
+
+/** Max decoded terminal_data bytes per frame. */
+export const MAX_TERMINAL_DATA_BYTES = 8192;
+
+/** Min / max terminal dimensions (cols or rows). */
+export const MIN_TERMINAL_DIM = 1;
+export const MAX_TERMINAL_DIM = 1000;
+
+/** Session id length bounds for terminal_* payloads. */
+export const MIN_TERMINAL_SESSION_ID_CHARS = 8;
+export const MAX_TERMINAL_SESSION_ID_CHARS = 64;
+
+/** Max characters for terminal_close.reason. */
+export const MAX_TERMINAL_CLOSE_REASON_CHARS = 200;
+
+/** PC → phone: start an interactive Termux PTY. LAN only. */
+export type TerminalOpenPayload = {
+  type: "terminal_open";
+  sessionId: string;
+  cols: number;
+  rows: number;
+};
+
+/** Either direction: PTY stdin (PC → phone) or stdout (phone → PC). LAN only. */
+export type TerminalDataPayload = {
+  type: "terminal_data";
+  sessionId: string;
+  /** Base64 of raw PTY bytes. */
+  data: string;
+};
+
+/** PC → phone: update the PTY window size. LAN only. */
+export type TerminalResizePayload = {
+  type: "terminal_resize";
+  sessionId: string;
+  cols: number;
+  rows: number;
+};
+
+/** Either direction: end the PTY. LAN only. */
+export type TerminalClosePayload = {
+  type: "terminal_close";
+  sessionId: string;
+  reason?: string;
 };
 
 /**
@@ -2105,7 +2154,11 @@ export type MessagePayload =
   | CallHistoryRequestPayload
   | CallHistoryPayload
   | CallDialPayload
-  | CallDialResultPayload;
+  | CallDialResultPayload
+  | TerminalOpenPayload
+  | TerminalDataPayload
+  | TerminalResizePayload
+  | TerminalClosePayload;
 
 /** Cleartext body sealed inside the encrypted frame. */
 export type MessageBody = {

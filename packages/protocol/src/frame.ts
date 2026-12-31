@@ -39,6 +39,12 @@ import {
   MAX_REMOTE_OUTPUT_CHARS,
   MAX_SECRET_LABEL_CHARS,
   MAX_SPEAK_TEXT_CHARS,
+  MAX_TERMINAL_CLOSE_REASON_CHARS,
+  MAX_TERMINAL_DATA_BYTES,
+  MAX_TERMINAL_DIM,
+  MAX_TERMINAL_SESSION_ID_CHARS,
+  MIN_TERMINAL_DIM,
+  MIN_TERMINAL_SESSION_ID_CHARS,
   PROTOCOL_VERSION,
   clampBatteryPercent,
   isMediaControlAction,
@@ -78,6 +84,7 @@ import {
   chunkByteOffset,
   clampResumeOffset,
   decodeChunkBitmap,
+  fromBase64,
 } from "./transfer";
 import { parseAllowedUrl, sanitizeShareTimestampSeconds } from "./url";
 
@@ -683,6 +690,101 @@ export function remoteCommandResultBody(
       exitCode: result.exitCode,
       stdout: result.stdout.slice(0, MAX_REMOTE_OUTPUT_CHARS),
       stderr: result.stderr.slice(0, MAX_REMOTE_OUTPUT_CHARS),
+    },
+    to,
+  );
+}
+
+function terminalSessionId(sessionId: string): string | null {
+  const id = sessionId.trim();
+  if (
+    id.length < MIN_TERMINAL_SESSION_ID_CHARS ||
+    id.length > MAX_TERMINAL_SESSION_ID_CHARS
+  ) {
+    return null;
+  }
+  return id;
+}
+
+function terminalDim(value: number): number | null {
+  if (!Number.isInteger(value)) return null;
+  if (value < MIN_TERMINAL_DIM || value > MAX_TERMINAL_DIM) return null;
+  return value;
+}
+
+function terminalDataBytes(data: string): Uint8Array | null {
+  if (!data) return null;
+  try {
+    const bytes = fromBase64(data);
+    if (bytes.length === 0 || bytes.length > MAX_TERMINAL_DATA_BYTES) {
+      return null;
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+export function terminalOpenBody(
+  from: string,
+  open: { sessionId: string; cols: number; rows: number },
+  to?: string,
+): MessageBody | null {
+  const sessionId = terminalSessionId(open.sessionId);
+  const cols = terminalDim(open.cols);
+  const rows = terminalDim(open.rows);
+  if (!sessionId || cols == null || rows == null) return null;
+  return createMessageBody(
+    from,
+    { type: "terminal_open", sessionId, cols, rows },
+    to,
+  );
+}
+
+export function terminalDataBody(
+  from: string,
+  data: { sessionId: string; data: string },
+  to?: string,
+): MessageBody | null {
+  const sessionId = terminalSessionId(data.sessionId);
+  if (!sessionId || !terminalDataBytes(data.data)) return null;
+  return createMessageBody(
+    from,
+    { type: "terminal_data", sessionId, data: data.data },
+    to,
+  );
+}
+
+export function terminalResizeBody(
+  from: string,
+  resize: { sessionId: string; cols: number; rows: number },
+  to?: string,
+): MessageBody | null {
+  const sessionId = terminalSessionId(resize.sessionId);
+  const cols = terminalDim(resize.cols);
+  const rows = terminalDim(resize.rows);
+  if (!sessionId || cols == null || rows == null) return null;
+  return createMessageBody(
+    from,
+    { type: "terminal_resize", sessionId, cols, rows },
+    to,
+  );
+}
+
+export function terminalCloseBody(
+  from: string,
+  close: { sessionId: string; reason?: string },
+  to?: string,
+): MessageBody | null {
+  const sessionId = terminalSessionId(close.sessionId);
+  if (!sessionId) return null;
+  const reason = close.reason?.trim().slice(0, MAX_TERMINAL_CLOSE_REASON_CHARS);
+  return createMessageBody(
+    from,
+    {
+      type: "terminal_close",
+      sessionId,
+      ...(reason ? { reason } : {}),
     },
     to,
   );
