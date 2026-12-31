@@ -263,13 +263,13 @@ Commands tab and exposes `isync run <plugin>`. Reuse the existing
 reference named, pre-approved commands, never arbitrary code from the wire.
 Stays in Later (KDE power-user, not Phone Link daily-driver).
 
-### C2. Interactive remote terminal — **L**
+### C2. Interactive remote terminal — **L** — done
 
-Plan.md phase 10 wanted SSH-over-WebSocket. Add `terminal_open` /
-`terminal_data` / `terminal_close` payloads and a PTY bridge to InVx Termux
-(allowlisted), with a small xterm.js panel in the desktop. Must be gated
-separately from one-shot `remote_command` and never traverse the relay by
-default. Stays in Later.
+PC → phone Termux PTY. Desktop Terminal tab (xterm.js) sends `terminal_open` /
+`terminal_data` / `terminal_resize` / `terminal_close`. Phone **Allow remote
+terminal from PC** and desktop **Show phone terminal** default off and are
+separate from one-shot `remote_command`. Frames stay on LAN. Termux needs
+`pkg install python`; native rebuild required.
 
 ### C3. Pairing with a short authentication string (SAS) — **M** — done
 
@@ -482,7 +482,7 @@ Completed A1–A6, B1, B2, B5, C3, and C5 are omitted here; they remain in Done.
 | 11    | N2b Camera photo            | M/L    | clipboard/file path              | yes                   |
 | 12    | B6 One-time location        | M      | parseAllowedUrl                  | yes                   |
 | 13    | C1 Plugin system            | L      | allowlisted executors            | no                    |
-| 14    | C2 Remote terminal          | L      | Termux bridge                    | yes                   |
+| 14    | C2 Remote terminal          | done   | Termux bridge                    | yes                   |
 | 15    | D1 Installer + release      | M      | Tauri / EAS                      | no                    |
 
 ## Suggested execution order
