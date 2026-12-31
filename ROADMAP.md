@@ -27,6 +27,7 @@ phone controls), KDE Connect power-user features second.
 - [ ] Share: Phone quick controls announcement (draft in SHARE.md)
 - [ ] Share: Notification actions announcement (draft in SHARE.md)
 - [ ] Share: Photos browser announcement (draft in SHARE.md)
+- [ ] Share: Calls v1 announcement (draft in SHARE.md)
 
 ## Done
 
