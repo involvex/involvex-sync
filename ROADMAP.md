@@ -10,7 +10,6 @@ phone controls), KDE Connect power-user features second.
 ## Later
 
 - [ ] N2b. Camera photo / scan (B3 camera half)
-- [ ] Two-way folder sync with conflict copies
 - [ ] B6. One-time location share
 - [ ] C1. Plugin / custom-command system
 - [ ] C2. Interactive remote terminal
@@ -28,6 +27,8 @@ phone controls), KDE Connect power-user features second.
 
 ## Done
 
+- [x] Two-way folder sync with conflict copies (opt-in both sides, LAN only,
+      deletions not propagated in v1)
 - [x] Connection Doctor (read-only diagnostics + `isync doctor`)
 - [x] Timeline v1 (unified activity from existing stores)
 - [x] Handoff v2 (optional timestamp on `share_url`)

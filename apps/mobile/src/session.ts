@@ -66,6 +66,8 @@ import {
   sanitizePhotoFetch,
   sanitizePhotoListRequest,
   type FileTransferPurpose,
+  type FolderSyncMode,
+  type FolderSyncStatusPayload,
   type PhotoFetchPayload,
   type PhotoListRequestPayload,
   type MessageListRequestPayload,
@@ -85,6 +87,9 @@ import {
   fileDoneBody,
   fileOfferBody,
   fileTransferBody,
+  folderSyncStatusBody,
+  sanitizeFolderSyncStatus,
+  isFreshFolderSyncStatus,
   fromBase64,
   hashBytes,
   keyboardStatusBody,
@@ -212,7 +217,15 @@ export type SessionHandlers = {
       size: number;
       relativePath?: string;
       purpose?: FileTransferPurpose;
+      hash?: string;
+      folderSyncMode?: FolderSyncMode;
+      syncBaseHash?: string;
+      mtimeMs?: number;
     },
+    from: string,
+  ) => void | Promise<void>;
+  onFolderSyncStatus?: (
+    status: FolderSyncStatusPayload,
     from: string,
   ) => void | Promise<void>;
   onPhotoListRequest?: (
@@ -1116,6 +1129,14 @@ export class MobileSession {
               ? { relativePath: payload.relativePath }
               : {}),
             purpose: normalizeFileTransferPurpose(payload.purpose),
+            ...(payload.hash ? { hash: payload.hash } : {}),
+            ...(payload.folderSyncMode
+              ? { folderSyncMode: payload.folderSyncMode }
+              : {}),
+            ...(payload.syncBaseHash
+              ? { syncBaseHash: payload.syncBaseHash }
+              : {}),
+            ...(payload.mtimeMs != null ? { mtimeMs: payload.mtimeMs } : {}),
           },
           body.from,
         );
@@ -1246,6 +1267,12 @@ export class MobileSession {
               size: asm.size,
               ...(asm.relativePath ? { relativePath: asm.relativePath } : {}),
               purpose: asm.purpose,
+              hash: payload.sha256,
+              ...(asm.folderSyncMode
+                ? { folderSyncMode: asm.folderSyncMode }
+                : {}),
+              ...(asm.syncBaseHash ? { syncBaseHash: asm.syncBaseHash } : {}),
+              ...(asm.mtimeMs != null ? { mtimeMs: asm.mtimeMs } : {}),
             },
             body.from,
           );
@@ -1341,6 +1368,15 @@ export class MobileSession {
       case "photo_status":
         this.handlers.onLog(`recv ${payload.type}`);
         break;
+      case "folder_sync_status": {
+        const clean = sanitizeFolderSyncStatus(payload);
+        if (!clean || !isFreshFolderSyncStatus(clean.ts)) {
+          this.handlers.onLog("drop: stale or invalid folder_sync_status");
+          break;
+        }
+        await this.handlers.onFolderSyncStatus?.(clean, body.from);
+        break;
+      }
       case "message_thread_request": {
         const clean = sanitizeMessageThreadRequest(payload);
         if (!clean) {
@@ -1875,6 +1911,10 @@ export class MobileSession {
     purpose?: FileTransferPurpose;
     hash?: string;
     relativePath?: string;
+    /** Two-way folder-sync declaration; forces LAN-only transport. */
+    folderSyncMode?: FolderSyncMode;
+    syncBaseHash?: string;
+    mtimeMs?: number;
   }): Promise<void> {
     if (!this.peer) throw new Error("not connected");
     const data =
@@ -1886,7 +1926,11 @@ export class MobileSession {
     const relativePath =
       purpose === "clipboard" ? undefined : file.relativePath;
     const targetId = this.peer.deviceId;
-    const lanOnly = filePurposeUsesLanOnly(purpose) && this.filePolicy.lanOnly;
+    const syncTwoWay = file.folderSyncMode === "two-way";
+    // Two-way folder-sync bytes never cross the relay (strict LAN-first).
+    const lanOnly =
+      syncTwoWay ||
+      (filePurposeUsesLanOnly(purpose) && this.filePolicy.lanOnly);
     if (lanOnly && this.peerPath(targetId) !== "lan") {
       throw new Error("LAN only for files");
     }
@@ -1900,8 +1944,11 @@ export class MobileSession {
             dataBase64: toBase64(data),
             size: data.byteLength,
             purpose: purpose === "file" ? undefined : purpose,
-            hash: purpose === "clipboard" ? hash : file.hash,
+            hash: purpose === "clipboard" || syncTwoWay ? hash : file.hash,
             relativePath,
+            folderSyncMode: file.folderSyncMode,
+            syncBaseHash: file.syncBaseHash,
+            mtimeMs: file.mtimeMs,
           },
           targetId,
         ),
@@ -1957,6 +2004,9 @@ export class MobileSession {
                 purpose: purpose === "file" ? undefined : purpose,
                 hash,
                 relativePath,
+                folderSyncMode: file.folderSyncMode,
+                syncBaseHash: file.syncBaseHash,
+                mtimeMs: file.mtimeMs,
                 offset: offerOffset,
               },
               targetId,
@@ -2207,6 +2257,21 @@ export class MobileSession {
   }): void {
     const body = photoStatusBody(this.local.deviceId, {
       ...status,
+      ts: status.ts ?? Date.now(),
+    });
+    if (!body) return;
+    this.broadcastFrame(body);
+  }
+
+  /** Folder-sync opt-in snapshot for every host (text-sized, no bytes). */
+  sendFolderSyncStatus(status: {
+    enabled: boolean;
+    twoWayEnabled: boolean;
+    ts?: number;
+  }): void {
+    const body = folderSyncStatusBody(this.local.deviceId, {
+      enabled: status.enabled,
+      twoWayEnabled: status.twoWayEnabled,
       ts: status.ts ?? Date.now(),
     });
     if (!body) return;

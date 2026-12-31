@@ -224,6 +224,15 @@ InVx Termux package: `com.involvex.termux_app`.
   (`invx-folder-sync-ledger.json`) avoids re-sends. Soft cap 100 MiB; queue
   flushes when Live again. Desktop receives via the normal incoming-files
   path. OEM battery killers can still stop background work.
+- **Two-way folder sync (opt-in, default off):** both watches above plus a
+  per-side two-way toggle. Effective only when **both** peers report
+  `twoWayEnabled` in a fresh `folder_sync_status`; otherwise sends stay
+  legacy one-way. Two-way sends declare `folderSyncMode` + baseline hash on
+  `file_*` and are forced LAN-only. Receivers compare baseline/local/incoming
+  (protocol `planFolderSyncReceive`, mirrored in Rust `folder_sync.rs`):
+  both-sided changes keep the original and save a `.conflict-<stamp>-<hash8>`
+  copy beside it; deletions are **never** propagated in v1. Ledger entries
+  gain an optional content `hash`; legacy rows without one still work.
 - **Folder sync (PC → Google Drive):** same watcher; opt-in second sink shells
   out to `gws drive +upload` (credentials from `gws auth login`). Separate
   Drive ledger in localStorage. Does not require the phone to be Live.

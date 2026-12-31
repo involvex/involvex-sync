@@ -52,6 +52,7 @@ export function FilesScreen({ onOpenSettings }: Props) {
     transferProgress,
     abortTransfer,
     folderSyncStatus,
+    folderSyncPeerTwoWay,
     pickFolderSyncFolder,
     clearFolderSyncFolder,
     setFolderSyncFromIncoming,
@@ -340,6 +341,32 @@ export function FilesScreen({ onOpenSettings }: Props) {
               }}
             />
           </View>
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Two-way folder sync</Text>
+              <Text style={styles.muted}>
+                Only active when the PC also opts in. Changes on both sides keep
+                the original plus a conflict copy; deletions are never synced;
+                two-way bytes stay on LAN.
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.folderSyncTwoWayEnabled}
+              disabled={
+                !appSettings.folderSyncEnabled ||
+                !appSettings.folderSyncUri.trim()
+              }
+              accessibilityLabel="Enable two-way folder sync"
+              onValueChange={(next) => {
+                void saveAppSettings({
+                  folderSyncTwoWayEnabled: next,
+                }).then(setAppSettings);
+                log(
+                  next ? "folder sync two-way on" : "folder sync two-way off",
+                );
+              }}
+            />
+          </View>
           <Pressable
             style={styles.btn}
             onPress={() => void pickFolderSyncFolder()}
@@ -378,6 +405,14 @@ export function FilesScreen({ onOpenSettings }: Props) {
           <Text style={styles.muted}>
             Status: {folderSyncStatus}
             {!connected ? " · not Live" : ""}
+          </Text>
+          <Text style={styles.muted}>
+            PC two-way:{" "}
+            {folderSyncPeerTwoWay == null
+              ? "not reported"
+              : folderSyncPeerTwoWay
+                ? "on"
+                : "off"}
           </Text>
         </View>
 

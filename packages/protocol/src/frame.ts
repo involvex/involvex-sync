@@ -68,6 +68,10 @@ import {
   sanitizeCallHistoryRequest,
   sanitizeCallState,
   sanitizeCallStatus,
+  normalizeFolderSyncMode,
+  sanitizeFolderSyncHash,
+  sanitizeFolderSyncStatus,
+  type FolderSyncMode,
 } from "./types";
 import { normalizeRelativePath } from "./relativePath";
 import {
@@ -230,6 +234,29 @@ export function clipboardUpdateBody(
   );
 }
 
+/** Folder-sync fields ride along only on declared two-way sends. */
+function folderSyncWireFields(opts: {
+  folderSyncMode?: FolderSyncMode;
+  syncBaseHash?: string;
+  mtimeMs?: number;
+}): {
+  folderSyncMode?: FolderSyncMode;
+  syncBaseHash?: string;
+  mtimeMs?: number;
+} {
+  if (normalizeFolderSyncMode(opts.folderSyncMode) !== "two-way") return {};
+  const syncBaseHash = sanitizeFolderSyncHash(opts.syncBaseHash);
+  return {
+    folderSyncMode: "two-way",
+    ...(syncBaseHash ? { syncBaseHash } : {}),
+    ...(typeof opts.mtimeMs === "number" &&
+    Number.isFinite(opts.mtimeMs) &&
+    opts.mtimeMs >= 0
+      ? { mtimeMs: Math.floor(opts.mtimeMs) }
+      : {}),
+  };
+}
+
 export function fileTransferBody(
   from: string,
   file: {
@@ -240,6 +267,9 @@ export function fileTransferBody(
     purpose?: FileTransferPurpose;
     hash?: string;
     relativePath?: string;
+    folderSyncMode?: FolderSyncMode;
+    syncBaseHash?: string;
+    mtimeMs?: number;
   },
   to?: string,
 ): MessageBody {
@@ -247,6 +277,7 @@ export function fileTransferBody(
   const purpose = file.purpose
     ? normalizeFileTransferPurpose(file.purpose)
     : undefined;
+  const syncFields = folderSyncWireFields(file);
   return createMessageBody(
     from,
     {
@@ -258,9 +289,24 @@ export function fileTransferBody(
       ...(purpose && purpose !== "file" ? { purpose } : {}),
       ...(file.hash ? { hash: file.hash } : {}),
       ...(relativePath ? { relativePath } : {}),
+      ...syncFields,
     },
     to,
   );
+}
+
+export function folderSyncStatusBody(
+  from: string,
+  status: {
+    enabled?: unknown;
+    twoWayEnabled?: unknown;
+    ts?: unknown;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeFolderSyncStatus(status);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
 }
 
 export function notificationMirrorBody(
@@ -486,6 +532,9 @@ export function fileOfferBody(
     hash?: string;
     relativePath?: string;
     offset?: number;
+    folderSyncMode?: FolderSyncMode;
+    syncBaseHash?: string;
+    mtimeMs?: number;
   },
   to?: string,
 ): MessageBody {
@@ -506,6 +555,12 @@ export function fileOfferBody(
   if (relativePath) payload.relativePath = relativePath;
   const offset = clampResumeOffset(offer.offset, offer.size);
   if (offset > 0) payload.offset = offset;
+  const syncFields = folderSyncWireFields(offer);
+  if (syncFields.folderSyncMode) {
+    payload.folderSyncMode = syncFields.folderSyncMode;
+  }
+  if (syncFields.syncBaseHash) payload.syncBaseHash = syncFields.syncBaseHash;
+  if (syncFields.mtimeMs != null) payload.mtimeMs = syncFields.mtimeMs;
   return createMessageBody(from, payload, to);
 }
 

@@ -48,6 +48,11 @@ export type DesktopSettings = {
   allowRemotePwsh: boolean;
   /** Watch a PC folder and push new files to the phone. Default false. */
   folderSyncEnabled: boolean;
+  /**
+   * Opt in to two-way folder sync with conflict copies. Default false;
+   * only effective when the peer has opted in too. Deletions never sync.
+   */
+  folderSyncTwoWayEnabled: boolean;
   /** PC folder watched for outbound sync. */
   folderSyncDir: string;
   /** Upload watched-folder files to Google Drive via gws. Default false. */
@@ -115,6 +120,7 @@ const defaults: DesktopSettings = {
   incomingFilesDir: "",
   allowRemotePwsh: false,
   folderSyncEnabled: false,
+  folderSyncTwoWayEnabled: false,
   folderSyncDir: "I:\\Downloads\\Involvex-Sync",
   driveSyncEnabled: false,
   driveSyncFolderId: "",
@@ -162,6 +168,10 @@ export function loadSettings(): DesktopSettings {
         typeof parsed.fileLanOnly === "boolean"
           ? parsed.fileLanOnly
           : defaults.fileLanOnly,
+      folderSyncTwoWayEnabled:
+        typeof parsed.folderSyncTwoWayEnabled === "boolean"
+          ? parsed.folderSyncTwoWayEnabled
+          : defaults.folderSyncTwoWayEnabled,
       relayFileBytesPerSec: parseRelayFileBytesPerSec(
         parsed.relayFileBytesPerSec,
       ),
@@ -181,6 +191,9 @@ export function saveSettings(patch: Partial<DesktopSettings>): DesktopSettings {
   }
   if (patch.fileLanOnly !== undefined) {
     next.fileLanOnly = Boolean(patch.fileLanOnly);
+  }
+  if (patch.folderSyncTwoWayEnabled !== undefined) {
+    next.folderSyncTwoWayEnabled = Boolean(patch.folderSyncTwoWayEnabled);
   }
   if (patch.relayFileBytesPerSec !== undefined) {
     next.relayFileBytesPerSec = parseRelayFileBytesPerSec(

@@ -107,6 +107,8 @@ export async function collectWatchCandidates(
 export function isIgnoredName(name: string): boolean {
   const lower = name.toLowerCase();
   if (name.startsWith(".")) return true;
+  // Two-way conflict copies stay local for review; never sync them back.
+  if (lower.includes(".conflict-")) return true;
   return (
     lower.endsWith(".tmp") ||
     lower.endsWith(".temp") ||
@@ -146,6 +148,54 @@ export function isSyncedEntry(
 ): boolean {
   const hit = ledger[ledgerKey(relativeName, size, mtimeMs)];
   return Boolean(hit && hit.size === size && hit.mtimeMs === mtimeMs);
+}
+
+export type LedgerBaseline = {
+  size: number;
+  mtimeMs: number;
+  hash?: string;
+};
+
+/**
+ * Last-synced baseline for one flattened name, used by two-way conflict
+ * detection. Greatest mtime wins (then size); legacy entries without a
+ * hash still count. Null when the path was never synced.
+ */
+export function baselineForEntry(
+  ledger: Record<string, LedgerBaseline>,
+  relativeName: string,
+): LedgerBaseline | null {
+  const prefix = `${relativeName}|`;
+  let best: LedgerBaseline | null = null;
+  for (const [key, entry] of Object.entries(ledger)) {
+    if (!key.startsWith(prefix)) continue;
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      !Number.isFinite(entry.size) ||
+      !Number.isFinite(entry.mtimeMs)
+    ) {
+      continue;
+    }
+    const hash =
+      typeof entry.hash === "string" &&
+      /^[0-9a-fA-F]{64}$/.test(entry.hash.trim())
+        ? entry.hash.trim().toLowerCase()
+        : undefined;
+    const candidate: LedgerBaseline = {
+      size: entry.size,
+      mtimeMs: entry.mtimeMs,
+      ...(hash ? { hash } : {}),
+    };
+    if (
+      !best ||
+      candidate.mtimeMs > best.mtimeMs ||
+      (candidate.mtimeMs === best.mtimeMs && candidate.size > best.size)
+    ) {
+      best = candidate;
+    }
+  }
+  return best;
 }
 
 /** Track size stability across polls. */

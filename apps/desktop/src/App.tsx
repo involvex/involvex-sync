@@ -4,7 +4,10 @@ import {
   MAX_NOTIFICATION_REPLY_CHARS,
   buildPairingPayload,
   deviceFingerprint,
+  flattenRelativePath,
   fromBase64,
+  hashBytes,
+  isFreshFolderSyncStatus,
   isMediaControlAction,
   isPhoneControlAction,
   pairingQrText,
@@ -12,6 +15,8 @@ import {
   parseAllowedUrl,
   parsePairingQr,
   phoneControlNeedsPercent,
+  planFolderSyncReceive,
+  resolveFolderSyncMode,
   type MediaControlAction,
   type PairRequestPayload,
   type PhoneControlAction,
@@ -132,6 +137,7 @@ import { enqueueOutbox, listOutbox, removeOutboxItem } from "./services/outbox";
 import { RelayClient } from "./services/relay";
 import { SyncSession } from "./services/session";
 import {
+  baselineFor,
   isSynced,
   loadLedger,
   markSynced,
@@ -553,6 +559,14 @@ export default function App() {
   const [adbDevicesError, setAdbDevicesError] = useState("");
   const [folderSyncStatus, setFolderSyncStatus] = useState("off");
   const [folderSyncLast, setFolderSyncLast] = useState("");
+  /** Peer's two-way folder-sync opt-in from `folder_sync_status` (null = not reported). */
+  const [peerFolderSyncTwoWay, setPeerFolderSyncTwoWay] = useState<
+    boolean | null
+  >(null);
+  const peerFolderSyncRef = useRef<{
+    twoWayEnabled: boolean;
+    ts: number;
+  } | null>(null);
   const [driveSyncStatus, setDriveSyncStatus] = useState("off");
   const [driveSyncLast, setDriveSyncLast] = useState("");
   const [driveBrowser, setDriveBrowser] =
@@ -1030,6 +1044,13 @@ export default function App() {
           log("call dial failed");
         }
       },
+      onFolderSyncStatus: (status) => {
+        peerFolderSyncRef.current = {
+          twoWayEnabled: status.enabled && status.twoWayEnabled,
+          ts: status.ts,
+        };
+        setPeerFolderSyncTwoWay(status.enabled && status.twoWayEnabled);
+      },
       onFileTransfer: async (file) => {
         try {
           if (file.purpose === "photo_thumb") {
@@ -1050,12 +1071,105 @@ export default function App() {
             file.purpose === "photo" || file.purpose === "photo_backup"
               ? backupDir
               : settingsRef.current.incomingFilesDir.trim() || null;
+          // Two-way conflict planning (opt-in both sides). Any failure
+          // falls through to the legacy save below — never blocks a file.
+          let plannedSavePath: string | null = null;
+          let plannedKind: string | null = null;
+          let incomingHashForLedger: string | undefined;
+          const isPlainFile = !file.purpose || file.purpose === "file";
+          if (
+            isPlainFile &&
+            file.folderSyncMode === "two-way" &&
+            settingsRef.current.folderSyncTwoWayEnabled &&
+            file.relativePath &&
+            dir
+          ) {
+            try {
+              const relPath = file.relativePath;
+              const incomingHash =
+                file.hash ?? hashBytes(fromBase64(file.dataBase64));
+              const flat = flattenRelativePath(relPath);
+              const listed = await invoke<SyncFileInfo[]>("list_sync_files", {
+                dir,
+              });
+              const found = listed.find(
+                (f) =>
+                  (f.relativePath || f.relativeName) === relPath ||
+                  f.relativeName === flat,
+              );
+              let localRef: {
+                size: number;
+                mtimeMs: number;
+                hash?: string;
+              } | null = null;
+              if (found) {
+                const existing = await invoke<SyncFilePayload>(
+                  "read_sync_file",
+                  { path: found.path, root: dir },
+                );
+                localRef = {
+                  size: found.size,
+                  mtimeMs: found.mtimeMs,
+                  hash: hashBytes(fromBase64(existing.dataBase64)),
+                };
+              }
+              const baseline =
+                baselineFor(folderSyncLedgerRef.current, flat) ??
+                (file.syncBaseHash
+                  ? { size: 0, mtimeMs: 0, hash: file.syncBaseHash }
+                  : null);
+              const plan = planFolderSyncReceive({
+                mode: "two-way",
+                baseline,
+                local: localRef,
+                incoming: {
+                  size: file.size,
+                  mtimeMs: file.mtimeMs ?? 0,
+                  hash: incomingHash,
+                },
+                relativePath: relPath,
+              });
+              if (
+                plan.kind === "keep-local" ||
+                plan.kind === "already-in-sync"
+              ) {
+                log(
+                  `folder sync ${plan.kind} ${relPath} (local kept, nothing saved)`,
+                );
+                return;
+              }
+              plannedSavePath = plan.saveRelativePath;
+              plannedKind = plan.kind;
+              incomingHashForLedger = incomingHash;
+            } catch {
+              plannedSavePath = null;
+              plannedKind = null;
+              incomingHashForLedger = undefined;
+            }
+          }
           const path = await invoke<string>("save_incoming_file", {
             name: file.name,
             dataBase64: file.dataBase64,
             directory: dir,
-            relativePath: file.relativePath ?? null,
+            relativePath: plannedSavePath ?? file.relativePath ?? null,
           });
+          if (plannedKind === "conflict") {
+            log(`folder sync conflict copy → ${path}`);
+            toast(`Conflict copy saved for ${file.name}`, "info");
+          } else if (
+            plannedKind === "accept-incoming" &&
+            incomingHashForLedger &&
+            file.relativePath &&
+            file.mtimeMs != null
+          ) {
+            folderSyncLedgerRef.current = markSynced(
+              folderSyncLedgerRef.current,
+              flattenRelativePath(file.relativePath),
+              file.size,
+              file.mtimeMs,
+              incomingHashForLedger,
+            );
+          }
           if (file.purpose === "photo_backup") {
             const pending = pendingPhotoRef.current;
             if (pending?.kind === "backup") {
@@ -2705,17 +2819,40 @@ export default function App() {
             continue;
           }
           const data = fromBase64(payload.dataBase64);
+          const contentHash = hashBytes(data);
+          const peerTwoWay =
+            peerFolderSyncRef.current != null &&
+            isFreshFolderSyncStatus(peerFolderSyncRef.current.ts) &&
+            peerFolderSyncRef.current.twoWayEnabled;
+          const syncMode = resolveFolderSyncMode({
+            localEnabled: settingsRef.current.folderSyncEnabled,
+            localTwoWayEnabled: settingsRef.current.folderSyncTwoWayEnabled,
+            peerTwoWayEnabled: peerTwoWay,
+          });
+          const baseline =
+            syncMode === "two-way"
+              ? baselineFor(folderSyncLedgerRef.current, payload.relativeName)
+              : null;
           await sessionRef.current.sendFile({
             name: payload.name,
             mimeType: payload.mimeType || "application/octet-stream",
             data,
             relativePath: payload.relativePath || payload.relativeName,
+            ...(syncMode === "two-way"
+              ? {
+                  folderSyncMode: syncMode,
+                  hash: contentHash,
+                  syncBaseHash: baseline?.hash,
+                  mtimeMs: payload.mtimeMs,
+                }
+              : {}),
           });
           folderSyncLedgerRef.current = markSynced(
             folderSyncLedgerRef.current,
             payload.relativeName,
             payload.size,
             payload.mtimeMs,
+            syncMode === "two-way" ? contentHash : undefined,
           );
           folderSyncQueueRef.current.shift();
           setFolderSyncLast(payload.relativePath || payload.relativeName);
@@ -2822,6 +2959,29 @@ export default function App() {
       log(`folder sync scan: ${String(e)}`);
     }
   }, [drainDriveSyncQueue, drainFolderSyncQueue, enqueueWatchItem, log]);
+
+  // Publish folder-sync opt-in so the peer can resolve two-way consent.
+  useEffect(() => {
+    if (!session || !live) return;
+    const push = () => {
+      void session
+        .sendFolderSyncStatus({
+          enabled: settingsRef.current.folderSyncEnabled,
+          twoWayEnabled: settingsRef.current.folderSyncTwoWayEnabled,
+        })
+        .catch(() => {
+          /* peer not paired yet */
+        });
+    };
+    push();
+    const id = window.setInterval(push, 60_000);
+    return () => window.clearInterval(id);
+  }, [
+    session,
+    live,
+    settings.folderSyncEnabled,
+    settings.folderSyncTwoWayEnabled,
+  ]);
 
   const onProbeDrive = useCallback(async () => {
     setDriveSyncStatus("probing…");
@@ -6044,6 +6204,25 @@ export default function App() {
               />
               Watch PC folder and auto-send new files
             </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={settings.folderSyncTwoWayEnabled}
+                disabled={!settings.folderSyncEnabled}
+                onChange={(e) => {
+                  const next = saveSettings({
+                    folderSyncTwoWayEnabled: e.target.checked,
+                  });
+                  setSettings(next);
+                  log(
+                    next.folderSyncTwoWayEnabled
+                      ? "folder sync two-way on (needs phone opt-in too)"
+                      : "folder sync two-way off",
+                  );
+                }}
+              />
+              Two-way sync with conflict copies (peer must opt in too)
+            </label>
             <label className="stack">
               Sync folder
               <input
@@ -6073,11 +6252,20 @@ export default function App() {
               </button>
             </div>
             <p className="muted small">
-              One-way PC → phone. Phone must have a save folder picked (SAF).
-              Subfolders recreate on the phone (<code>notes/a.pdf</code>).
-              Ledger keys stay flattened (<code>notes__a.pdf</code>) so
-              already-synced files are not re-sent. Max{" "}
-              {Math.floor(MAX_CHUNKED_FILE_BYTES / (1024 * 1024))} MiB per file.
+              One-way PC → phone unless two-way is on here AND on the phone.
+              Phone must have a save folder picked (SAF). Subfolders recreate on
+              the phone (<code>notes/a.pdf</code>). Ledger keys stay flattened (
+              <code>notes__a.pdf</code>) so already-synced files are not
+              re-sent. Max {Math.floor(MAX_CHUNKED_FILE_BYTES / (1024 * 1024))}{" "}
+              MiB per file. Two-way: files changed on both sides keep the
+              original plus a <code>.conflict-…</code> copy; deletions are never
+              synced; two-way bytes stay on LAN. Peer two-way:{" "}
+              {peerFolderSyncTwoWay == null
+                ? "not reported"
+                : peerFolderSyncTwoWay
+                  ? "on"
+                  : "off"}
+              .
             </p>
             <hr className="divider" />
             <h3>Folder sync → Google Drive</h3>
@@ -7289,6 +7477,22 @@ export default function App() {
                   onChange={(val) => {
                     const next = saveSettings({ folderSyncEnabled: val });
                     setSettings(next);
+                  }}
+                />
+                <ToggleSwitch
+                  checked={settings.folderSyncTwoWayEnabled}
+                  label="Two-way folder sync with conflict copies"
+                  description="Only active when the phone also opts in. Both-sided changes keep the original plus a conflict copy; deletions are never synced; LAN only"
+                  onChange={(val) => {
+                    const next = saveSettings({
+                      folderSyncTwoWayEnabled: val,
+                    });
+                    setSettings(next);
+                    log(
+                      next.folderSyncTwoWayEnabled
+                        ? "folder sync two-way on (needs phone opt-in too)"
+                        : "folder sync two-way off",
+                    );
                   }}
                 />
                 <ToggleSwitch

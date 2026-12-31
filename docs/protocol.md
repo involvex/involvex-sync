@@ -24,7 +24,8 @@ Clipboard sync still never auto-opens URLs.
 Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `termux_open_url`, `termux_clipboard_set` (legacy — receive-only; prefer
 `remote_command` + `shell: "termux"`), `file_transfer`, `file_offer`,
-`file_chunk`, `file_ack`, `file_done`, `file_abort`, `notification_mirror`,
+`file_chunk`, `file_ack`, `file_done`, `file_abort`, `folder_sync_status`,
+`notification_mirror`,
 `notification_reply`, `notification_action`, `notification_dismiss`,
 `notification_dismissed`, `keyboard_text`, `keyboard_key`, `keyboard_status`,
 `find_phone`, `speak_text`, `remote_command`, `remote_command_result`,
@@ -63,6 +64,40 @@ Optional `relativePath` on `file_offer` / `file_transfer` (e.g.
 `notes/2026/a.pdf`): relative, forward slashes, no `..`, max 8 segments.
 `name` stays the basename. Receivers recreate directories under the save
 folder; peers that omit the field (or send an invalid path) save in the root.
+
+`folder_sync_status`: bidirectional opt-in snapshot
+`{ enabled, twoWayEnabled, ts }`. Text-sized and relay-safe; carries no
+file bytes. Receivers drop samples older than
+`FOLDER_SYNC_STATUS_MAX_AGE_MS` (2 minutes), so stale consent resolves
+back to legacy one-way.
+
+Optional two-way folder sync (default off; one-way pairs unchanged):
+
+- **Consent on both sides.** Two-way is effective only when the local
+  watch is on, the local user opted in, **and** the peer reports
+  `twoWayEnabled: true` in a fresh `folder_sync_status`
+  (`resolveFolderSyncMode`). Every other combination is the legacy
+  one-way send, byte-identical on the wire.
+- **Wire fields.** A two-way sender adds `folderSyncMode: "two-way"`,
+  `syncBaseHash` (sha256 of its last-synced baseline for the path, when
+  its ledger knows one) and `mtimeMs` to `file_offer` / `file_transfer`.
+  One-way sends omit all three; older peers ignore the fields and save
+  as before. Resume is unchanged: a re-offer must still match
+  mode + baseline hash to reuse an in-flight assembler.
+- **Conflict rule.** The receiver compares baseline, local and incoming
+  content (hash when known, else size+mtime): only-remote-changed →
+  accept; only-local-changed → keep local; identical → no-op; both
+  sides changed (or both exist and differ with no baseline) → the
+  original file stays **and** the incoming bytes are saved beside it as
+  `<stem>.conflict-<UTC-stamp>-<hash8><ext>`. Nothing is silently
+  overwritten in two-way mode. Watchers ignore `.conflict-` copies so
+  they are never synced back.
+- **Deletions are not propagated in v1.** A missing incoming file never
+  deletes the local copy, in any mode. This is an explicit rule, covered
+  by tests on every platform.
+- **Transport.** Two-way sends are forced LAN-only at the session layer
+  (declared two-way `file_*` sends refuse a relay path); the status
+  snapshot is text-only like `photo_status`. No encryption changes.
 
 Clipboard images reuse `file_transfer` / `file_offer` with
 `purpose: "clipboard"` (optional `hash` = sha256 of bytes). Prefer ≤1 MiB

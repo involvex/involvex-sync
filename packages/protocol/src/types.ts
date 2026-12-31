@@ -30,6 +30,7 @@ export type MessageType =
   | "file_ack"
   | "file_done"
   | "file_abort"
+  | "folder_sync_status"
   | "notification_mirror"
   | "notification_reply"
   | "notification_action"
@@ -218,6 +219,19 @@ export type FileTransferPayload = {
    * `name` stays the basename. Older peers omit this and save in the root.
    */
   relativePath?: string;
+  /**
+   * Folder-sync sends only: `"two-way"` when the sender has two-way opt-in
+   * on. Omit = legacy one-way (older peers and default sends).
+   */
+  folderSyncMode?: FolderSyncMode;
+  /**
+   * Folder-sync sends in two-way mode: sha256 hex of the last-synced
+   * baseline content for this path, when the sender ledger knows it.
+   * Receivers use it (with their own ledger) to detect both-sided changes.
+   */
+  syncBaseHash?: string;
+  /** Folder-sync sends in two-way mode: sender file mtime, epoch ms. */
+  mtimeMs?: number;
 };
 
 export type FileOfferPayload = {
@@ -241,6 +255,12 @@ export type FileOfferPayload = {
    * Older peers omit this and start at 0. Receivers trust their own bitmap.
    */
   offset?: number;
+  /** Folder-sync sends only: `"two-way"` when the sender opted in (see above). */
+  folderSyncMode?: FolderSyncMode;
+  /** Folder-sync two-way sends: sha256 hex of the sender's last-synced baseline. */
+  syncBaseHash?: string;
+  /** Folder-sync two-way sends: sender file mtime, epoch ms. */
+  mtimeMs?: number;
 };
 
 export type FileChunkPayload = {
@@ -281,6 +301,71 @@ export type FileAbortPayload = {
   transferId: string;
   reason?: string;
 };
+
+/**
+ * Folder-sync direction negotiated per send. `"one-way"` is the legacy
+ * behaviour (and the wire default when the field is omitted); `"two-way"`
+ * is only declared by a sender whose user explicitly opted in, and a
+ * receiver only honours it when its own user has opted in too.
+ */
+export type FolderSyncMode = "one-way" | "two-way";
+
+/** Unknown or omitted mode stays legacy one-way (older peers). */
+export function normalizeFolderSyncMode(
+  value: unknown,
+): FolderSyncMode | undefined {
+  if (value === "two-way") return "two-way";
+  if (value === "one-way") return "one-way";
+  return undefined;
+}
+
+/** sha256 hex (64 chars, lowercased) or undefined when unusable. */
+export function sanitizeFolderSyncHash(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const clean = value.trim().toLowerCase();
+  return /^[0-9a-f]{64}$/.test(clean) ? clean : undefined;
+}
+
+/** Drop queued/stale `folder_sync_status` older than this on receive. */
+export const FOLDER_SYNC_STATUS_MAX_AGE_MS = 120_000;
+
+/**
+ * Bidirectional opt-in snapshot for folder sync. Text-sized and
+ * relay-safe; carries no file bytes. `enabled` mirrors the local watch
+ * toggle, `twoWayEnabled` the local two-way opt-in (default off).
+ * Effective two-way sync requires both peers to report `twoWayEnabled`.
+ */
+export type FolderSyncStatusPayload = {
+  type: "folder_sync_status";
+  enabled: boolean;
+  twoWayEnabled: boolean;
+  ts: number;
+};
+
+export function sanitizeFolderSyncStatus(input: {
+  enabled?: unknown;
+  twoWayEnabled?: unknown;
+  ts?: unknown;
+}): FolderSyncStatusPayload | null {
+  if (typeof input.ts !== "number" || !Number.isFinite(input.ts)) return null;
+  if (typeof input.enabled !== "boolean") return null;
+  return {
+    type: "folder_sync_status",
+    enabled: input.enabled,
+    twoWayEnabled: input.twoWayEnabled === true,
+    ts: input.ts,
+  };
+}
+
+/** True when `ts` is finite and within {@link FOLDER_SYNC_STATUS_MAX_AGE_MS} of `now`. */
+export function isFreshFolderSyncStatus(
+  ts: number,
+  now: number = Date.now(),
+): boolean {
+  if (!Number.isFinite(ts)) return false;
+  const age = now - ts;
+  return age <= FOLDER_SYNC_STATUS_MAX_AGE_MS && age >= -60_000;
+}
 
 /** Max characters in an Android StatusBarNotification key on the wire. */
 export const MAX_NOTIFICATION_KEY_CHARS = 256;
@@ -1976,6 +2061,7 @@ export type MessagePayload =
   | FileAckPayload
   | FileDonePayload
   | FileAbortPayload
+  | FolderSyncStatusPayload
   | NotificationMirrorPayload
   | NotificationReplyPayload
   | NotificationActionPayload
