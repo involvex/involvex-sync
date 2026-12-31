@@ -18,9 +18,30 @@ import java.util.concurrent.Executors
 
 class InvxTermuxModule : Module() {
   private val waitExecutor = Executors.newCachedThreadPool()
+  private val mainHandler = Handler(Looper.getMainLooper())
 
   override fun definition() = ModuleDefinition {
     Name("InvxTermux")
+    Events("onTerminalData", "onTerminalClosed")
+
+    OnCreate {
+      InvxTermuxTerminal.onData = { data ->
+        mainHandler.post {
+          sendEvent("onTerminalData", mapOf("data" to data))
+        }
+      }
+      InvxTermuxTerminal.onClosed = { reason ->
+        mainHandler.post {
+          sendEvent("onTerminalClosed", mapOf("reason" to reason))
+        }
+      }
+    }
+
+    OnDestroy {
+      InvxTermuxTerminal.onData = null
+      InvxTermuxTerminal.onClosed = null
+      InvxTermuxTerminal.close()
+    }
 
     // Returns a result map after Termux fires the PendingIntent (or timeout).
     AsyncFunction("startRunCommand") { spec: Map<String, Any?> ->
@@ -177,6 +198,99 @@ class InvxTermuxModule : Module() {
           result
         }
       future.get()
+    }
+
+    AsyncFunction("launchTerminalDaemon") { spec: Map<String, Any?> ->
+      val context = appContext.reactContext
+        ?: throw Exceptions.ReactContextLost()
+
+      val action = spec["action"] as? String
+        ?: throw IllegalArgumentException("action required")
+      val packageName = spec["packageName"] as? String
+        ?: throw IllegalArgumentException("packageName required")
+      val serviceClass = spec["serviceClass"] as? String
+        ?: throw IllegalArgumentException("serviceClass required")
+      val commandPathRaw = spec["commandPath"] as? String
+        ?: throw IllegalArgumentException("commandPath required")
+
+      @Suppress("UNCHECKED_CAST")
+      val args = (spec["args"] as? List<*>)?.map { it.toString() } ?: emptyList()
+      val workdir = spec["workdir"] as? String
+      val background = spec["background"] as? Boolean ?: true
+      val label = spec["label"] as? String
+      val stdin = spec["stdin"] as? String
+
+      if (!isPackageInstalled(packageName)) {
+        throw Exception(
+          "Termux package not installed ($packageName). Install InVx Termux first.",
+        )
+      }
+
+      val commandPath =
+        resolveTermuxPath(
+          context.filesDir.absolutePath,
+          context.packageName,
+          packageName,
+          commandPathRaw,
+        )
+
+      val intent =
+        Intent(action).apply {
+          component = ComponentName(packageName, serviceClass)
+          putExtra("$packageName.RUN_COMMAND_PATH", commandPath)
+          putExtra("$packageName.RUN_COMMAND_ARGUMENTS", args.toTypedArray())
+          putExtra("$packageName.RUN_COMMAND_BACKGROUND", background)
+          putExtra(
+            "$packageName.RUN_COMMAND_WORKDIR",
+            workdir ?: "~/",
+          )
+          if (!stdin.isNullOrEmpty()) {
+            putExtra("$packageName.RUN_COMMAND_STDIN", stdin)
+          }
+          if (label != null) {
+            putExtra("$packageName.RUN_COMMAND_COMMAND_LABEL", label)
+          }
+        }
+
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          context.startForegroundService(intent)
+        } else {
+          context.startService(intent)
+        }
+      } catch (e: SecurityException) {
+        throw Exception(
+          "Missing $packageName.permission.RUN_COMMAND or user denied it. " +
+            "Also set allow-external-apps=true in Termux ~/.termux/termux.properties",
+        )
+      } catch (e: IllegalStateException) {
+        throw Exception(
+          "Could not start Termux RunCommandService: ${e.message}. " +
+            "Check allow-external-apps=true in ~/.termux/termux.properties " +
+            "and that serviceClass is com.invapp.app.RunCommandService",
+        )
+      }
+      true
+    }
+
+    AsyncFunction("connectTerminal") {
+      InvxTermuxTerminal.connect()
+      true
+    }
+
+    AsyncFunction("sendTerminalInput") { dataB64: String ->
+      InvxTermuxTerminal.sendInput(dataB64)
+      true
+    }
+
+    AsyncFunction("resizeTerminal") { cols: Int, rows: Int ->
+      InvxTermuxTerminal.resize(cols, rows)
+      true
+    }
+
+    AsyncFunction("closeTerminal") {
+      InvxTermuxTerminal.close()
+      true
     }
 
     AsyncFunction("isPackageInstalled") { packageName: String ->

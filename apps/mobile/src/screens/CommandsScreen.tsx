@@ -126,6 +126,25 @@ export function CommandsScreen({ onOpenSettings }: Props) {
               }}
             />
           </View>
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Allow remote terminal from PC</Text>
+              <Text style={styles.muted}>
+                Interactive Termux PTY on the same LAN. Needs pkg install
+                python. Separate from one-shot remote Termux.
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.allowRemoteTerminal}
+              accessibilityLabel="Allow remote terminal from PC"
+              onValueChange={(next) => {
+                void saveAppSettings({ allowRemoteTerminal: next }).then(
+                  setAppSettings,
+                );
+                log(next ? "remote terminal on" : "remote terminal off");
+              }}
+            />
+          </View>
           <Text style={styles.muted}>
             Set allow-external-apps=true in ~/.termux/termux.properties and
             restart Termux. Install Termux:API for toast/open-url commands.

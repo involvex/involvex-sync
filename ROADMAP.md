@@ -12,7 +12,6 @@ phone controls), KDE Connect power-user features second.
 - [ ] N2b. Camera photo / scan (B3 camera half)
 - [ ] B6. One-time location share
 - [ ] C1. Plugin / custom-command system
-- [ ] C2. Interactive remote terminal
 - [ ] D1. Shipping: Windows installer + signed Android release
 - [ ] D2. Localisation (English + German)
 - [ ] D3. Accessibility & keyboard navigation pass
@@ -20,6 +19,7 @@ phone controls), KDE Connect power-user features second.
 - [ ] D5. Relay observability
 - [ ] Research: per-app phone windows / mirror with input+audio (local scrcpy only)
 - [ ] Research: PC-from-phone lock/sleep + touchpad/presentation (LAN only)
+- [ ] Share: Interactive remote terminal announcement (draft in SHARE.md)
 - [ ] Share: Phone quick controls announcement (draft in SHARE.md)
 - [ ] Share: Notification actions announcement (draft in SHARE.md)
 - [ ] Share: Photos browser announcement (draft in SHARE.md)
@@ -27,6 +27,8 @@ phone controls), KDE Connect power-user features second.
 
 ## Done
 
+- [x] C2. Interactive remote terminal (PC → phone Termux PTY, LAN only,
+      separate opt-in gates, native rebuild)
 - [x] Two-way folder sync with conflict copies (opt-in both sides, LAN only,
       deletions not propagated in v1)
 - [x] Connection Doctor (read-only diagnostics + `isync doctor`)

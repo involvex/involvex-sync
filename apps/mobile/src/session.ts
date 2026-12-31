@@ -108,6 +108,8 @@ import {
   screenStreamBody,
   remoteCommandBody,
   remoteCommandResultBody,
+  terminalCloseBody,
+  terminalDataBody,
   secretDeleteBody,
   secretUpsertBody,
   serializeFrame,
@@ -298,6 +300,24 @@ export type SessionHandlers = {
     result: RemoteCommandResult,
     from: string,
   ) => void | Promise<void>;
+  onTerminalOpen?: (
+    open: { sessionId: string; cols: number; rows: number },
+    from: string,
+  ) => void | Promise<void>;
+  onTerminalData?: (
+    data: { sessionId: string; data: string },
+    from: string,
+  ) => void | Promise<void>;
+  onTerminalResize?: (
+    resize: { sessionId: string; cols: number; rows: number },
+    from: string,
+  ) => void | Promise<void>;
+  onTerminalClose?: (
+    close: { sessionId: string; reason?: string },
+    from: string,
+  ) => void | Promise<void>;
+  /** Fired when a paired host socket closes (LAN drop / reconnect). */
+  onPeerSocketClosed?: (deviceId: string) => void | Promise<void>;
   onPairAccept?: (accept: PairAcceptPayload) => void | Promise<void>;
   onPairReject?: (reason?: string) => void | Promise<void>;
   onNoteUpsert?: (
@@ -775,6 +795,7 @@ export class MobileSession {
       conn.lastMediaStateAt = 0;
       conn.lastMediaStateKey = "";
       this.handlers.onStatus(`disconnected · ${conn.peer.name}`);
+      void this.handlers.onPeerSocketClosed?.(conn.peer.deviceId);
       // LAN died: fail over to relay quickly. Keep reconnectAttempts so a
       // both-down cycle still climbs to the 60s cap (reset only on open).
       if (conn.transport.mode === "lan") {
@@ -1027,11 +1048,24 @@ export class MobileSession {
     }
     const liveConn = this.conns.get(fromPeerId ?? frame.from);
     if (liveConn?.sawPong) this.armSilenceTimer(liveConn);
-    await this.dispatch(result.body);
+    await this.dispatch(result.body, inboundConn.path);
   }
 
-  private async dispatch(body: MessageBody): Promise<void> {
+  private async dispatch(
+    body: MessageBody,
+    path?: "lan" | "relay",
+  ): Promise<void> {
     const { payload } = body;
+    if (
+      (payload.type === "terminal_open" ||
+        payload.type === "terminal_data" ||
+        payload.type === "terminal_resize" ||
+        payload.type === "terminal_close") &&
+      path !== "lan"
+    ) {
+      this.handlers.onLog("drop: terminal requires LAN");
+      return;
+    }
     switch (payload.type) {
       case "ping": {
         // Reply so desktop can measure app-level RTT from its own ping ts.
@@ -1552,6 +1586,45 @@ export class MobileSession {
         );
         break;
       }
+      case "terminal_open": {
+        await this.handlers.onTerminalOpen?.(
+          {
+            sessionId: payload.sessionId,
+            cols: payload.cols,
+            rows: payload.rows,
+          },
+          body.from,
+        );
+        break;
+      }
+      case "terminal_data": {
+        await this.handlers.onTerminalData?.(
+          { sessionId: payload.sessionId, data: payload.data },
+          body.from,
+        );
+        break;
+      }
+      case "terminal_resize": {
+        await this.handlers.onTerminalResize?.(
+          {
+            sessionId: payload.sessionId,
+            cols: payload.cols,
+            rows: payload.rows,
+          },
+          body.from,
+        );
+        break;
+      }
+      case "terminal_close": {
+        await this.handlers.onTerminalClose?.(
+          {
+            sessionId: payload.sessionId,
+            ...(payload.reason ? { reason: payload.reason } : {}),
+          },
+          body.from,
+        );
+        break;
+      }
       case "note_upsert":
         await this.handlers.onNoteUpsert?.(payload, body.from);
         break;
@@ -1740,6 +1813,46 @@ export class MobileSession {
       throw new Error("LAN only for files");
     }
     this.sendFrame(body);
+  }
+
+  /** Terminal frames never fall back to the relay. */
+  private sendTerminalFrame(body: MessageBody, to?: string): void {
+    const deviceId =
+      to ?? this.peer?.deviceId ?? this.activeConn()?.peer.deviceId;
+    if (!deviceId) throw new Error("not connected");
+    const conn = this.conns.get(deviceId);
+    if (!conn || conn.path !== "lan") {
+      throw new Error("Terminal requires LAN");
+    }
+    if (!this.sendFrameTo(deviceId, body)) {
+      throw new Error("not connected");
+    }
+  }
+
+  sendTerminalData(
+    data: { sessionId: string; data: string },
+    to?: string,
+  ): void {
+    const body = terminalDataBody(
+      this.local.deviceId,
+      data,
+      to ?? this.peer?.deviceId,
+    );
+    if (!body) throw new Error("invalid terminal data");
+    this.sendTerminalFrame(body, to);
+  }
+
+  sendTerminalClose(
+    close: { sessionId: string; reason?: string },
+    to?: string,
+  ): void {
+    const body = terminalCloseBody(
+      this.local.deviceId,
+      close,
+      to ?? this.peer?.deviceId,
+    );
+    if (!body) throw new Error("invalid terminal close");
+    this.sendTerminalFrame(body, to);
   }
 
   private sendFileAck(entry: AssemblerEntry, to: string): void {

@@ -27,7 +27,32 @@ type InvxTermuxNative = {
     timeoutMs: number;
   }): Promise<TermuxRunResult | boolean>;
   isPackageInstalled(packageName: string): Promise<boolean>;
+  launchTerminalDaemon(spec: {
+    action: string;
+    packageName: string;
+    serviceClass: string;
+    commandPath: string;
+    args: string[];
+    workdir: string | null;
+    background: boolean;
+    label: string | null;
+    stdin: string | null;
+  }): Promise<boolean>;
+  connectTerminal(): Promise<boolean>;
+  sendTerminalInput(dataB64: string): Promise<boolean>;
+  resizeTerminal(cols: number, rows: number): Promise<boolean>;
+  closeTerminal(): Promise<boolean>;
+  addListener(
+    event: "onTerminalData",
+    listener: (event: { data: string }) => void,
+  ): Subscription;
+  addListener(
+    event: "onTerminalClosed",
+    listener: (event: { reason: string }) => void,
+  ): Subscription;
 };
+
+type Subscription = { remove: () => void };
 
 let native: InvxTermuxNative | null = null;
 
@@ -147,4 +172,87 @@ export async function startTermuxRunCommand(
     timeoutMs: spec.timeoutMs ?? 20_000,
   });
   return normalizeResult(raw);
+}
+
+async function requireTermuxNative(): Promise<InvxTermuxNative> {
+  if (!native) {
+    throw new Error("InvxTermux native module unavailable — rebuild the app");
+  }
+  if (!(await isTermuxInstalled())) {
+    throw new Error(
+      `Termux not installed (${TERMUX_PACKAGE}). Install InVx Termux.`,
+    );
+  }
+  const permitted = await ensureTermuxRunCommandPermission();
+  if (!permitted) {
+    throw new Error(
+      `Termux RUN_COMMAND permission denied. ${TERMUX_SETUP_HINT}`,
+    );
+  }
+  return native;
+}
+
+/** Start the one-shot Python PTY daemon inside Termux (does not wait). */
+export async function launchTermuxTerminalDaemon(spec: {
+  commandPath: string;
+  arguments?: string[];
+  workdir?: string;
+  stdin?: string;
+  label?: string;
+}): Promise<void> {
+  const mod = await requireTermuxNative();
+  await mod.launchTerminalDaemon({
+    action: TERMUX_RUN_COMMAND_ACTION,
+    packageName: TERMUX_PACKAGE,
+    serviceClass: TERMUX_RUN_COMMAND_SERVICE,
+    commandPath: spec.commandPath,
+    args: spec.arguments ?? [],
+    workdir: spec.workdir ?? null,
+    background: true,
+    label: spec.label ?? null,
+    stdin: spec.stdin ?? null,
+  });
+}
+
+export async function connectTermuxTerminal(): Promise<void> {
+  if (!native) {
+    throw new Error("InvxTermux native module unavailable — rebuild the app");
+  }
+  await native.connectTerminal();
+}
+
+export async function sendTermuxTerminalInput(dataB64: string): Promise<void> {
+  if (!native) return;
+  await native.sendTerminalInput(dataB64);
+}
+
+export async function resizeTermuxTerminal(
+  cols: number,
+  rows: number,
+): Promise<void> {
+  if (!native) return;
+  await native.resizeTerminal(cols, rows);
+}
+
+export async function closeTermuxTerminal(): Promise<void> {
+  if (!native) return;
+  await native.closeTerminal();
+}
+
+export function addTerminalDataListener(
+  listener: (data: string) => void,
+): Subscription {
+  if (!native?.addListener) return { remove: () => undefined };
+  return native.addListener("onTerminalData", (event) => {
+    listener(event.data);
+  });
+}
+
+export function addTerminalClosedListener(
+  listener: (reason: string) => void,
+): Subscription {
+  if (!native?.addListener) return { remove: () => undefined };
+  return native.addListener("onTerminalClosed", (event) => {
+    listener(event.reason);
+  });
 }

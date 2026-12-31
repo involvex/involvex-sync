@@ -98,6 +98,8 @@ export type DesktopSettings = {
   showPhoneMessages: boolean;
   /** Show the Calls tab, call toast, and recent-calls list. Default false. */
   showPhoneCalls: boolean;
+  /** Show the interactive phone Termux terminal tab. Default false. LAN only. */
+  showPhoneTerminal: boolean;
 };
 
 export const RELAY_FILE_RATE_PRESETS: readonly number[] = [
@@ -142,6 +144,7 @@ const defaults: DesktopSettings = {
   photoBackupDir: "",
   showPhoneMessages: false,
   showPhoneCalls: false,
+  showPhoneTerminal: false,
 };
 
 function parseTheme(value: unknown): ThemePreference {

@@ -197,6 +197,7 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - Photo list/fetch are metadata + existing `file_*` purposes (`photo_thumb` / `photo` / `photo_backup`). Phone **Share photos with PC** and desktop **Show phone photos** are separate opt-ins. Backup never deletes. `invx-photos` needs a native rebuild.
 - Messages inbox (`message_thread` / `message_incoming` / `message_send`) is SMS/MMS via `invx-sms` (`READ_SMS` / `SEND_SMS`). MMS attachment bytes ride existing `file_*` frames with purpose `mms`. Phone **Share messages with PC** and desktop **Show phone messages** are separate opt-ins. Chat apps use notification reply only — never read WhatsApp/Telegram/Signal databases. Denied SMS permission degrades to the notification inbox. Native rebuild required.
 - Calls v1 (`call_state` / `call_history` / `call_dial`) is opt-in via `invx-calls` (`READ_PHONE_STATE` / `READ_CALL_LOG` / `CALL_PHONE`). Phone **Share calls with PC** and desktop **Show phone calls** are separate opt-ins. Answer/decline needs the default-dialer role and is not implemented. No call audio. Denied CallLog hides history. Native rebuild required.
+- Interactive remote terminal (`terminal_open` / `data` / `resize` / `close`) is PC→phone Termux only, LAN-only on both session layers, gated by phone **Allow remote terminal** and desktop **Show phone terminal** (separate from one-shot `remote_command`). The PTY daemon is python3 on Termux stdin via RUN_COMMAND, loopback `127.0.0.1:17394`. Native rebuild required.
 
 ### Sources used
 

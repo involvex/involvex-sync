@@ -227,6 +227,7 @@ import {
   type StoredSecret,
 } from "./services/secretsStore";
 import { NotesVaultPanel } from "./components/NotesVaultPanel";
+import { TerminalPanel, type TerminalSink } from "./components/TerminalPanel";
 import { ToggleSwitch } from "./components/ToggleSwitch";
 import "./App.css";
 
@@ -276,6 +277,7 @@ type NavTab =
   | "calls"
   | "notes"
   | "commands"
+  | "terminal"
   | "keyboard"
   | "history"
   | "settings";
@@ -332,6 +334,7 @@ const NAV_LABELS: Record<NavTab, string> = {
   calls: "Calls",
   notes: "Notes & Vault",
   commands: "Commands",
+  terminal: "Terminal",
   keyboard: "Keyboard",
   history: "History",
   settings: "Settings",
@@ -346,6 +349,7 @@ const NAV_ICONS: Record<NavTab, string> = {
   calls: "call",
   notes: "lock",
   commands: "terminal",
+  terminal: "code",
   keyboard: "keyboard",
   history: "history",
   settings: "settings",
@@ -602,6 +606,7 @@ export default function App() {
   );
 
   const sessionRef = useRef<SyncSession | null>(null);
+  const terminalSinkRef = useRef<TerminalSink | null>(null);
   const peersRef = useRef<StoredPeer[]>([]);
   peersRef.current = peers;
   const lanRef = useRef<LanInfo | null>(null);
@@ -1266,6 +1271,12 @@ export default function App() {
             stderr: msg,
           });
         }
+      },
+      onTerminalData: (data) => {
+        terminalSinkRef.current?.onData(data);
+      },
+      onTerminalClose: (close) => {
+        terminalSinkRef.current?.onClose(close);
       },
       onRemoteCommandResult: (result) => {
         const text = [
@@ -6872,6 +6883,25 @@ export default function App() {
           </div>
         ) : null}
 
+        {settings.showPhoneTerminal ? (
+          <div className="terminal-tab" hidden={tab !== "terminal"}>
+            <TerminalPanel
+              live={live}
+              peerName={peer?.name ?? "phone"}
+              session={session}
+              sinkRef={terminalSinkRef}
+            />
+          </div>
+        ) : tab === "terminal" ? (
+          <article className="card">
+            <h2>Phone terminal</h2>
+            <p className="hint">
+              Turn on Show phone terminal in Settings. The phone must also
+              enable Allow remote terminal from PC. LAN only.
+            </p>
+          </article>
+        ) : null}
+
         {tab === "keyboard" ? (
           <article className="card">
             <h2>Sync Keyboard</h2>
@@ -7447,6 +7477,20 @@ export default function App() {
                         ? "Phone can run PowerShell here"
                         : "Remote PowerShell disabled",
                       "info",
+                    );
+                  }}
+                />
+                <ToggleSwitch
+                  checked={settings.showPhoneTerminal}
+                  label="Show phone terminal"
+                  description="Interactive Termux PTY on the Terminal tab. LAN only. The phone must enable Allow remote terminal from PC."
+                  onChange={(val) => {
+                    const next = saveSettings({ showPhoneTerminal: val });
+                    setSettings(next);
+                    log(
+                      next.showPhoneTerminal
+                        ? "phone terminal on"
+                        : "phone terminal off",
                     );
                   }}
                 />

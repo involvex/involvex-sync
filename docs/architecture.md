@@ -252,6 +252,14 @@ InVx Termux package: `com.involvex.termux_app`.
   `app.json` / `app.config.js` `extra.oauth`.
 - `remote_command`: phone → PowerShell on PC (opt-in); PC → Termux bash on
   phone (opt-in); PC also runs local `adb shell` without the wire protocol.
+- **Interactive remote terminal (C2):** PC → phone only. Desktop **Show phone
+  terminal** and phone **Allow remote terminal from PC** are separate opt-ins
+  (both default off), independent of one-shot `remote_command`. The phone
+  starts a one-shot Python PTY daemon inside InVx Termux (`pkg install python`)
+  via the existing RUN_COMMAND permission; Sync talks to it on loopback
+  `127.0.0.1:17394` only. Wire types are `terminal_open` / `terminal_data` /
+  `terminal_resize` / `terminal_close`. Session layers refuse a relay path.
+  Native rebuild required after pulling `invx-termux` terminal changes.
 - **Local ADB (screenshot + shell):** Rust exposes `adb_devices` (raw
   `adb devices -l`), `adb_screencap {serial?}` and `run_adb_shell
 {command, serial?}`. `exec-out screencap -p` output is drained on a reader

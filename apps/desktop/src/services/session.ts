@@ -114,6 +114,10 @@ import {
   adbScreencapRequestBody,
   remoteCommandBody,
   remoteCommandResultBody,
+  terminalCloseBody,
+  terminalDataBody,
+  terminalOpenBody,
+  terminalResizeBody,
   secretDeleteBody,
   secretUpsertBody,
   serializeFrame,
@@ -297,6 +301,14 @@ export type SessionHandlers = {
   ) => void | Promise<void>;
   onRemoteCommandResult?: (
     result: RemoteCommandResult,
+    from: string,
+  ) => void | Promise<void>;
+  onTerminalData?: (
+    data: { sessionId: string; data: string },
+    from: string,
+  ) => void | Promise<void>;
+  onTerminalClose?: (
+    close: { sessionId: string; reason?: string },
     from: string,
   ) => void | Promise<void>;
   onAdbScreencapRequest?: (
@@ -728,7 +740,7 @@ export class SyncSession {
       );
       return;
     }
-    await this.dispatch(result.body);
+    await this.dispatch(result.body, connId);
   }
 
   /**
@@ -876,8 +888,18 @@ export class SyncSession {
     );
   }
 
-  private async dispatch(body: MessageBody): Promise<void> {
+  private async dispatch(body: MessageBody, connId?: number): Promise<void> {
     const { payload } = body;
+    if (
+      (payload.type === "terminal_open" ||
+        payload.type === "terminal_data" ||
+        payload.type === "terminal_resize" ||
+        payload.type === "terminal_close") &&
+      connId === undefined
+    ) {
+      this.handlers.onLog("drop: terminal requires LAN");
+      return;
+    }
     switch (payload.type) {
       case "share_url":
       case "termux_open_url": {
@@ -1447,6 +1469,27 @@ export class SyncSession {
       case "call_dial":
         this.handlers.onLog(`drop: ${payload.type} is phone-only`);
         break;
+      case "terminal_open":
+      case "terminal_resize":
+        this.handlers.onLog(`drop: ${payload.type} is phone-only`);
+        break;
+      case "terminal_data": {
+        await this.handlers.onTerminalData?.(
+          { sessionId: payload.sessionId, data: payload.data },
+          body.from,
+        );
+        break;
+      }
+      case "terminal_close": {
+        await this.handlers.onTerminalClose?.(
+          {
+            sessionId: payload.sessionId,
+            ...(payload.reason ? { reason: payload.reason } : {}),
+          },
+          body.from,
+        );
+        break;
+      }
       default:
         this.handlers.onLog("drop: unknown payload");
     }
@@ -2122,6 +2165,79 @@ export class SyncSession {
     );
     if (!body) throw new Error("invalid remote result");
     await this.sendBody(body);
+  }
+
+  /** True when the active peer has a live LAN socket. */
+  activePeerOnLan(): boolean {
+    const id = this.peer?.deviceId;
+    return Boolean(id && this.peerOnLan(id));
+  }
+
+  private async sendTerminalBody(body: MessageBody): Promise<void> {
+    if (!this.peer) throw new Error("no peer paired");
+    try {
+      await this.sendFileFrame(this.peer.deviceId, this.peer, body, true);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/LAN only for files/i.test(msg)) {
+        throw new Error("Terminal requires LAN", { cause: e });
+      }
+      throw e instanceof Error ? e : new Error(msg);
+    }
+  }
+
+  async sendTerminalOpen(open: {
+    sessionId: string;
+    cols: number;
+    rows: number;
+  }): Promise<void> {
+    const body = terminalOpenBody(
+      this.local.deviceId,
+      open,
+      this.peer?.deviceId,
+    );
+    if (!body) throw new Error("invalid terminal open");
+    await this.sendTerminalBody(body);
+  }
+
+  async sendTerminalData(data: {
+    sessionId: string;
+    data: string;
+  }): Promise<void> {
+    const body = terminalDataBody(
+      this.local.deviceId,
+      data,
+      this.peer?.deviceId,
+    );
+    if (!body) throw new Error("invalid terminal data");
+    await this.sendTerminalBody(body);
+  }
+
+  async sendTerminalResize(resize: {
+    sessionId: string;
+    cols: number;
+    rows: number;
+  }): Promise<void> {
+    const body = terminalResizeBody(
+      this.local.deviceId,
+      resize,
+      this.peer?.deviceId,
+    );
+    if (!body) throw new Error("invalid terminal resize");
+    await this.sendTerminalBody(body);
+  }
+
+  async sendTerminalClose(close: {
+    sessionId: string;
+    reason?: string;
+  }): Promise<void> {
+    const body = terminalCloseBody(
+      this.local.deviceId,
+      close,
+      this.peer?.deviceId,
+    );
+    if (!body) throw new Error("invalid terminal close");
+    await this.sendTerminalBody(body);
   }
 
   abortTransfer(transferId: string, reason?: string): void {
