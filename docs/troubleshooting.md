@@ -80,6 +80,13 @@ signed hello; the worker pins the first verified key per device.
 - Relay is **not** a substitute for first-time LAN pairing, and screen
   mirroring never uses it (local ADB/scrcpy or the phone’s LAN stream
   instead).
+- **Relay health:** `GET https://involvex-sync.involvex.workers.dev/health`
+  returns the static caps (`liveMaxChars`, `queueMaxChars`) and never
+  includes room state. Add `?deviceId=<pair>` (the same `A:B` pair id the
+  WebSocket uses) to read that room's diagnostic counters:
+  `forwardedLive`, `queuedOffline`, `rejectedOversize`, `helloFailures`.
+  Counters are persisted across Durable Object hibernation, are not
+  billing-grade, and never include frame contents.
 
 ## Clipboard does not sync
 

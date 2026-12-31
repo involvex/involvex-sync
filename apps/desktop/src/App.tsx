@@ -2385,6 +2385,7 @@ export default function App() {
       activePeerId,
       activePeerPath,
       relayEnabled,
+      allowRemotePwsh: settingsRef.current.allowRemotePwsh,
       peers: peers.map((p) => {
         const batt = s?.deviceStatusFor(p.deviceId);
         return {
@@ -2501,6 +2502,7 @@ export default function App() {
     settings.showPhoneMedia,
     settings.showPhoneMessages,
     settings.showPhoneCalls,
+    settings.allowRemotePwsh,
     callHistory,
     notes,
     history,

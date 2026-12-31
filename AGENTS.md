@@ -38,6 +38,7 @@ bun run prebuild     # fmt + check + lint
 ```bash
 bun run desktop:dev
 bun run desktop:build
+bun run desktop:installer       # same packaged build as desktop:build
 bun run release                 # patch bump → CHANGELOG → commit → tag → push
 bun run release -- --dry-run
 # or from apps/desktop:
@@ -185,7 +186,10 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - Image clipboard history stays local (path/URI); `listSharedClipboardHistory` returns text rows only.
 - Android share can double-fire via `onShareText` plus `getSharedText`/AppState; dedupe before `sendShareUrl`.
 - Explicit clipboard Send (UI/tray/history) must allow relay like other payloads and bypass LoopGuard so post-receive echoes are not silently dropped.
-- Local `desktop:build` loads gitignored `apps/desktop/src-tauri/updater.key` when `TAURI_SIGNING_PRIVATE_KEY` is unset (updater artifacts need the private key whenever the public key is configured).
+- Local `desktop:build` loads gitignored `apps/desktop/src-tauri/updater.key` when `TAURI_SIGNING_PRIVATE_KEY` is unset (updater artifacts need the private key whenever the public key is configured). `bun run desktop:installer` is the same script.
+- Relay `GET /health` stays the static caps probe. `GET /health?deviceId=<pair>` returns that room's persisted diagnostic counters (`forwardedLive`, `queuedOffline`, `rejectedOversize`, `helloFailures`) and never frame contents.
+- Loopback `POST /v1/share` rejects URLs that fail the http(s) allowlist. `POST /v1/remote` with `shell: pwsh` returns 403 unless the desktop snapshot has `allowRemotePwsh`. `isync` tests may set `ISYNC_CONTROL_URL` to another loopback origin only.
+- Android release signing is applied by `apps/mobile/plugins/withReleaseSigning.js` only when `INVOLVEX_ANDROID_KEYSTORE_*` env vars or a gitignored `keystore.properties` are present. `apps/mobile/android/` stays generated; never commit a keystore.
 - Relay PairRoom must restore admitted sockets from WebSocket attachments after Durable Object hibernation; in-memory `sessions` alone is wiped on wake.
 - `device_status` (phone battery) must send only after a recent pong and ≤1/min per peer so offline relay queues are not filled; receivers drop samples older than ~2 minutes.
 - Notification replies, action buttons, and dismiss sync reuse the Mirror to PC / Show phone notifications gates; `invx-notify` changes need a native rebuild. Desktop OTP **Copy code** stays local and must not enter shared clipboard history.

@@ -59,7 +59,7 @@ isync notes add "Title" "body"       # body may be piped via stdin
 ```bash
 isync file C:\path\to\file.pdf       # send a file to the active peer
 isync remote termux "pm list packages | head"   # phone Termux (phone opt-in)
-isync remote pwsh "Get-Date"                    # PowerShell via the desktop app
+isync remote pwsh "Get-Date"                    # PowerShell via the desktop app (403 if Allow remote PowerShell is off)
 ```
 
 Remote commands are opt-in on the receiving device and capped (2000 chars).

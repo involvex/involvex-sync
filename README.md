@@ -26,7 +26,9 @@ home, with an encrypted relay fallback when you are away.
 ### Android
 
 There is no APK in the v0.1.9 release assets yet — Android builds come from
-source as an Expo development build (Expo Go is not supported):
+source as an Expo development build (Expo Go is not supported). Signed
+release profiles are in `apps/mobile/eas.json`; you supply the keystore
+(see [getting started](docs/getting-started.md#signed-android-release-you-supply-the-keystore)):
 
 ```bash
 bun install
@@ -115,8 +117,9 @@ bun run prebuild       # fmt + check + lint
 ### Desktop (Windows, from source)
 
 ```bash
-bun run desktop:dev    # Tauri dev (needs Rust + WebView2)
+bun run desktop:dev        # Tauri dev (needs Rust + WebView2)
 bun run desktop:build
+bun run desktop:installer  # same packaged installer build as desktop:build
 ```
 
 The app listens on TCP **17391** (LAN WebSocket) and exposes a loopback

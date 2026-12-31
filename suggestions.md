@@ -294,7 +294,7 @@ clipboard. Implemented as local settings; no new wire fields.
 
 ## D. Quality, packaging and reach
 
-### D1. Shipping: Windows installer + signed Android release — **M**
+### D1. Shipping: Windows installer + signed Android release — **M** — done (config + docs; keystore stays with the user)
 
 Plan.md v1.0 goals. Configure Tauri's NSIS/MSI bundle in
 `apps/desktop/src-tauri/tauri.conf.json` and add `bun run desktop:installer`;
@@ -313,14 +313,14 @@ Focus rings, ARIA labels and logical tab order in the desktop React UI, plus
 screen-reader labels on the mobile manual tab bar (`TabBar.tsx`). Align with
 `typeui-fundamentals` / `web-design-guidelines` checks.
 
-### D4. Automated E2E verification of the loopback API — **M**
+### D4. Automated E2E verification of the loopback API — **M** — done
 
 `control.rs` has no integration test; the CLI is exercised manually. Add a
 test harness that boots the app (or a stub control server) and asserts every
 `/v1/*` route from `isync`, including rejection paths (bad URL, disabled
 PowerShell). Ties directly into the existing `bun test` workspace script.
 
-### D5. Relay observability — **S/M**
+### D5. Relay observability — **S/M** — done
 
 Expose counters (frames forwarded, queued, rejected oversize, hello failures)
 on the worker's `/health` endpoint in `workers/relay/src/index.ts`. Helps
