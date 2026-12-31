@@ -61,6 +61,9 @@ bun run isync -- clipboard history
 bun run isync -- clipboard history --query foo
 bun run isync -- clipboard resend <id>
 bun run isync -- share https://example.com
+bun run isync -- share https://youtu.be/dQw4w9wgGcQ --at 90
+bun run isync -- doctor
+bun run isync -- --json doctor
 bun run isync -- find
 bun run isync -- speak "hello from PC"
 bun run isync -- media

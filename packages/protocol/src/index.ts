@@ -331,7 +331,13 @@ export {
   RELAY_QUEUE_TTL_MS,
   normalizePairId,
 } from "./relayLimits";
-export { looksLikeUrl, parseAllowedUrl } from "./url";
+export {
+  MAX_SHARE_TIMESTAMP_SECONDS,
+  applyShareTimestamp,
+  looksLikeUrl,
+  parseAllowedUrl,
+  sanitizeShareTimestampSeconds,
+} from "./url";
 export {
   MAX_RELATIVE_PATH_CHARS,
   MAX_RELATIVE_PATH_DEPTH,

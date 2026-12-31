@@ -75,7 +75,7 @@ import {
   clampResumeOffset,
   decodeChunkBitmap,
 } from "./transfer";
-import { parseAllowedUrl } from "./url";
+import { parseAllowedUrl, sanitizeShareTimestampSeconds } from "./url";
 
 export type PeerPublicKeys = {
   deviceId: string;
@@ -198,10 +198,20 @@ export function shareUrlBody(
   from: string,
   urlInput: string,
   to?: string,
+  timestampSeconds?: number,
 ): MessageBody | null {
   const url = parseAllowedUrl(urlInput);
   if (!url) return null;
-  return createMessageBody(from, { type: "share_url", url }, to);
+  if (timestampSeconds === undefined) {
+    return createMessageBody(from, { type: "share_url", url }, to);
+  }
+  const ts = sanitizeShareTimestampSeconds(timestampSeconds);
+  if (ts == null) return null;
+  return createMessageBody(
+    from,
+    { type: "share_url", url, timestampSeconds: ts },
+    to,
+  );
 }
 
 export function clipboardUpdateBody(

@@ -32,6 +32,9 @@ pub struct ControlSnapshot {
     pub messages: Vec<ControlMessageThread>,
     #[serde(default)]
     pub calls: Vec<ControlCallRow>,
+    /// Relay fallback toggle, published so `/v1/doctor` can explain the path.
+    #[serde(default)]
+    pub relay_enabled: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -165,6 +168,164 @@ struct StatusBody {
     peer_count: usize,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DoctorCheck {
+    id: &'static str,
+    severity: &'static str,
+    title: &'static str,
+    detail: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DoctorBody {
+    ok: bool,
+    overall: &'static str,
+    checks: Vec<DoctorCheck>,
+}
+
+fn doctor_overall(checks: &[DoctorCheck]) -> &'static str {
+    if checks.iter().any(|c| c.severity == "fail") {
+        "fail"
+    } else if checks.iter().any(|c| c.severity == "warn") {
+        "warn"
+    } else {
+        "ok"
+    }
+}
+
+fn build_doctor_checks(
+    listening: bool,
+    lan_port: u16,
+    peer_count: usize,
+    active_peer_path: Option<&str>,
+    active_peer_rtt_ms: Option<u32>,
+    relay_enabled: bool,
+) -> Vec<DoctorCheck> {
+    let mut checks = Vec::new();
+
+    if listening {
+        checks.push(DoctorCheck {
+            id: "lan_listen",
+            severity: "ok",
+            title: "LAN listener",
+            detail: format!("Desktop is listening on TCP {lan_port}."),
+        });
+        checks.push(DoctorCheck {
+            id: "firewall",
+            severity: "ok",
+            title: "Firewall hint",
+            detail: format!(
+                "If the phone cannot connect, allow inbound TCP {lan_port} for involvex-sync-desktop.exe."
+            ),
+        });
+    } else {
+        checks.push(DoctorCheck {
+            id: "lan_listen",
+            severity: "fail",
+            title: "LAN listener",
+            detail: "Desktop is not listening on the LAN port. Start involvex Sync and check the tray.".into(),
+        });
+        checks.push(DoctorCheck {
+            id: "firewall",
+            severity: "fail",
+            title: "Firewall hint",
+            detail: format!(
+                "Nothing is accepting inbound TCP {lan_port}. Allow involvex-sync-desktop.exe if Windows Firewall is blocking it."
+            ),
+        });
+    }
+
+    match (peer_count, active_peer_path) {
+        (0, _) => checks.push(DoctorCheck {
+            id: "lan_socket",
+            severity: "warn",
+            title: "LAN path",
+            detail: "No device is paired yet. Pair on the same Wi-Fi first.".into(),
+        }),
+        (_, Some("lan")) => checks.push(DoctorCheck {
+            id: "lan_socket",
+            severity: "ok",
+            title: "LAN path",
+            detail: "Active peer is reachable on the LAN socket.".into(),
+        }),
+        (_, Some("relay")) => checks.push(DoctorCheck {
+            id: "lan_socket",
+            severity: "warn",
+            title: "LAN path",
+            detail: "Active peer is not on LAN. The relay is carrying traffic; LAN is preferred at home.".into(),
+        }),
+        _ => checks.push(DoctorCheck {
+            id: "lan_socket",
+            severity: "fail",
+            title: "LAN path",
+            detail: "Active peer is not reachable on LAN. Confirm both devices share Wi-Fi and that client isolation is off.".into(),
+        }),
+    }
+
+    match active_peer_path {
+        Some("relay") => checks.push(DoctorCheck {
+            id: "relay_path",
+            severity: "ok",
+            title: "Relay path",
+            detail: "Active peer is reachable through the relay.".into(),
+        }),
+        Some("lan") => checks.push(DoctorCheck {
+            id: "relay_path",
+            severity: "ok",
+            title: "Relay path",
+            detail: if relay_enabled {
+                "LAN is up; the relay stays available as a fallback.".into()
+            } else {
+                "LAN is up. Relay fallback is turned off.".into()
+            },
+        }),
+        _ if relay_enabled => checks.push(DoctorCheck {
+            id: "relay_path",
+            severity: "warn",
+            title: "Relay path",
+            detail: "Relay fallback is on, but the active peer is not reachable on LAN or relay.".into(),
+        }),
+        _ => checks.push(DoctorCheck {
+            id: "relay_path",
+            severity: "warn",
+            title: "Relay path",
+            detail: "Relay fallback is off and the active peer is not on LAN.".into(),
+        }),
+    }
+
+    const HIGH_RTT_MS: u32 = 1000;
+    match (active_peer_path, active_peer_rtt_ms) {
+        (None, _) => checks.push(DoctorCheck {
+            id: "rtt",
+            severity: if peer_count == 0 { "warn" } else { "fail" },
+            title: "Round-trip time",
+            detail: "No live path, so RTT cannot be measured.".into(),
+        }),
+        (Some(_), None) => checks.push(DoctorCheck {
+            id: "rtt",
+            severity: "warn",
+            title: "Round-trip time",
+            detail: "Peer is reachable, but no ping sample has arrived yet.".into(),
+        }),
+        (Some(path), Some(rtt)) if rtt > HIGH_RTT_MS => checks.push(DoctorCheck {
+            id: "rtt",
+            severity: "warn",
+            title: "Round-trip time",
+            detail: format!("Latest RTT is {rtt} ms, which is high for this path."),
+        }),
+        (Some(path), Some(rtt)) => checks.push(DoctorCheck {
+            id: "rtt",
+            severity: "ok",
+            title: "Round-trip time",
+            detail: format!("Latest RTT is {rtt} ms via {path}."),
+        }),
+    }
+
+    checks
+}
+
 pub fn start(
     app: AppHandle,
     hub: Arc<WsHub>,
@@ -264,6 +425,34 @@ async fn handle(
                 active_peer_charging,
                 active_peer_path: snap_guard.active_peer_path.clone(),
                 peer_count: snap_guard.peers.len(),
+            };
+            (
+                200,
+                "application/json",
+                serde_json::to_string(&body).unwrap_or_else(|_| "{}".into()),
+            )
+        }
+        ("GET", "/v1/doctor") | ("GET", "/doctor") => {
+            let ws = hub.status();
+            let snap_guard = snap.lock();
+            let active_peer = snap_guard.active_peer_id.as_ref().and_then(|id| {
+                snap_guard.peers.iter().find(|p| &p.device_id == id)
+            });
+            let active_peer_rtt_ms = active_peer.and_then(|p| p.rtt_ms);
+            let path = snap_guard.active_peer_path.as_deref();
+            let checks = build_doctor_checks(
+                ws.listening,
+                ws.port,
+                snap_guard.peers.len(),
+                path,
+                active_peer_rtt_ms,
+                snap_guard.relay_enabled,
+            );
+            let overall = doctor_overall(&checks);
+            let body = DoctorBody {
+                ok: overall != "fail",
+                overall,
+                checks,
             };
             (
                 200,

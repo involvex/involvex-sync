@@ -428,19 +428,19 @@ chunked files over the relay. Prerequisite for reliable N4 photo backup.
 path. Explicit per-request phone consent UI. Document-scan deferred. Native
 rebuild. Not in Now; Phone Link camera is useful after N2 toggles.
 
-### Connection Doctor — **S/M**
+### Connection Doctor — **S/M** — done
 
 Read-only diagnostics panel plus `isync doctor`: LAN socket, relay hello,
 firewall hint, permissions checklist, RTT. List checks before any auto-fix.
 No new payloads; reuse `status` / ping data already on both clients.
 
-### Timeline v1 — **M**
+### Timeline v1 — **M** — done
 
 Unified searchable activity list built from existing history / file /
 notification stores. No new payloads. Desktop History tab is the natural
 home; mobile Home can show a shorter recent list.
 
-### Handoff v2 — **S/M**
+### Handoff v2 — **S/M** — done (timestamp; maps position later)
 
 Optional timestamp/position on `share_url` for video/maps. Desktop and phone
 open at position where the target app supports it, otherwise a normal open.

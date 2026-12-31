@@ -17,12 +17,13 @@ Register-ArgumentCompleter -Native -CommandName isync -ScriptBlock {
     break
   }
 
-  $completions = @('status', 'show', 'find', 'speak', 'messages', 'calls', 'call', 'media', 'phone', 'share', 'peers', 'peer', 'notes', 'file', 'remote', 'clipboard', 'keyboard', 'screenshot', 'mirror', 'escrcpy', 'completions', '--json', '--help')
+  $completions = @('status', 'doctor', 'show', 'find', 'speak', 'messages', 'calls', 'call', 'media', 'phone', 'share', 'peers', 'peer', 'notes', 'file', 'remote', 'clipboard', 'keyboard', 'screenshot', 'mirror', 'escrcpy', 'completions', '--json', '--help')
   if ($cmd) {
     switch ($cmd) {
         'messages' { $completions = @('send') }
         'media' { $completions = @('play', 'pause', 'play_pause', 'next', 'prev', 'volume_up', 'volume_down') }
         'phone' { $completions = @('torch', 'dnd', 'ringer', 'volume', 'brightness') }
+        'share' { $completions = @('--at') }
         'peer' { $completions = @('use') }
         'notes' { $completions = @('list', 'add') }
         'remote' { $completions = @('termux', 'pwsh') }

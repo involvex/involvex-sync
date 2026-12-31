@@ -27,6 +27,9 @@ permission, native module) — a Metro reload cannot apply it.
 - Nothing listening? The app is not running (check the tray), or it crashed
   at startup. `isync` exits with code `2` when the loopback API on 17392 is
   unreachable — start involvex Sync first.
+- `isync doctor` (or the desktop **Connection Doctor** card) lists the same
+  read-only checks: LAN listener, firewall hint for TCP **17391**, active
+  peer path, and latest RTT. It does not change settings.
 - “LAN up” but the phone cannot connect: confirm both devices are on the
   same Wi-Fi/VLAN (guest-Wi-Fi client isolation blocks LAN ports), and that
   no third-party firewall is blocking `involvex-sync-desktop.exe`.

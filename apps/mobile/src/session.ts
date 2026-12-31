@@ -93,6 +93,7 @@ import {
   notificationDismissedBody,
   notificationMirrorBody,
   sanitizeNotificationActions,
+  applyShareTimestamp,
   parseAllowedUrl,
   parseFrame,
   parsePairHandshake,
@@ -1058,7 +1059,10 @@ export class MobileSession {
       case "share_url": {
         const url = parseAllowedUrl(payload.url);
         if (!url) return;
-        await this.handlers.onShareUrl(url, body.from);
+        await this.handlers.onShareUrl(
+          applyShareTimestamp(url, payload.timestampSeconds),
+          body.from,
+        );
         break;
       }
       case "termux_open_url": {
@@ -1804,11 +1808,12 @@ export class MobileSession {
     return sent;
   }
 
-  sendShareUrl(urlInput: string): void {
+  sendShareUrl(urlInput: string, timestampSeconds?: number): void {
     const body = shareUrlBody(
       this.local.deviceId,
       urlInput,
       this.peer?.deviceId,
+      timestampSeconds,
     );
     if (!body) throw new Error("url not allowed");
     this.sendFrame(body);

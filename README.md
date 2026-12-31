@@ -83,7 +83,7 @@ opened. See [docs/architecture.md](docs/architecture.md) and
 - [Getting started](docs/getting-started.md) — install, pair, manage devices
 - [Windows user guide](docs/windows-user-guide.md) — tray, Explorer context
   menu, drag-and-drop
-- [`isync` CLI](docs/cli.md) — all commands, `--json`, shell completions
+- [`isync` CLI](docs/cli.md) — all commands, `--json`, `doctor`, shell completions
 - [Troubleshooting](docs/troubleshooting.md) — firewall, ports, relay,
   ADB/scrcpy, connection problems
 

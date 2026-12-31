@@ -15,6 +15,12 @@ Version: `1`
 }
 ```
 
+`share_url` may carry optional `timestampSeconds` (finite whole seconds ≥ 0,
+capped at 7 days). Receivers apply it only for recognised video hosts
+(YouTube `t=`, Vimeo `#t=Ns`) after re-checking the `http(s)` allowlist.
+Unknown hosts and older peers ignore the field and open the URL as before.
+Clipboard sync still never auto-opens URLs.
+
 Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `termux_open_url`, `termux_clipboard_set` (legacy — receive-only; prefer
 `remote_command` + `shell: "termux"`), `file_transfer`, `file_offer`,

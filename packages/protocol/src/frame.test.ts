@@ -119,6 +119,61 @@ describe("frame encrypt/decrypt", () => {
     expect(shareUrlBody(phone.deviceId, "javascript:alert(1)")).toBeNull();
   });
 
+  test("share_url timestampSeconds roundtrips; omit stays omit", () => {
+    const phone = generateDeviceKeys();
+    const desktop = generateDeviceKeys();
+    const withTs = shareUrlBody(
+      phone.deviceId,
+      "https://youtu.be/dQw4w9wgGcQ",
+      desktop.deviceId,
+      90,
+    );
+    expect(withTs).not.toBeNull();
+    if (!withTs) return;
+    expect(withTs.payload.type).toBe("share_url");
+    if (withTs.payload.type === "share_url") {
+      expect(withTs.payload.timestampSeconds).toBe(90);
+    }
+
+    const frame = encryptFrame(withTs, phone, {
+      deviceId: desktop.deviceId,
+      ed25519PublicKey: desktop.ed25519.publicKey,
+      x25519PublicKey: desktop.x25519.publicKey,
+    });
+    const opened = decryptFrame(frame, desktop, {
+      deviceId: phone.deviceId,
+      ed25519PublicKey: phone.ed25519.publicKey,
+      x25519PublicKey: phone.x25519.publicKey,
+    });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    expect(opened.body.payload.type).toBe("share_url");
+    if (opened.body.payload.type === "share_url") {
+      expect(opened.body.payload.url).toBe("https://youtu.be/dQw4w9wgGcQ");
+      expect(opened.body.payload.timestampSeconds).toBe(90);
+    }
+
+    const bare = shareUrlBody(phone.deviceId, "https://example.com");
+    expect(bare).not.toBeNull();
+    if (!bare || bare.payload.type !== "share_url") return;
+    expect(bare.payload.timestampSeconds).toBeUndefined();
+  });
+
+  test("shareUrlBody rejects negative and NaN timestamps", () => {
+    const phone = generateDeviceKeys();
+    expect(
+      shareUrlBody(phone.deviceId, "https://example.com", undefined, -1),
+    ).toBeNull();
+    expect(
+      shareUrlBody(
+        phone.deviceId,
+        "https://example.com",
+        undefined,
+        Number.NaN,
+      ),
+    ).toBeNull();
+  });
+
   test("file_transfer relativePath roundtrips; omit stays omit", () => {
     const phone = generateDeviceKeys();
     const desktop = generateDeviceKeys();

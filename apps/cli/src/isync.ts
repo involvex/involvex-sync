@@ -56,10 +56,11 @@ Usage:
 Global flags:
   --json                       Machine-readable JSON for status / peers /
                                notes list / clipboard history / media / phone /
-                               messages / calls
+                               messages / calls / doctor
 
 Commands:
   isync status                 Desktop + peer status
+  isync doctor                 Read-only connection checks
   isync show                   Bring the desktop window forward
   isync peers                  List paired peers
   isync peer use <id>          Select active peer
@@ -74,7 +75,7 @@ Commands:
   isync clipboard history [--query <text>]
                            List shared text clipboard history (optional filter)
   isync clipboard resend <id>  Resend one history row to the phone
-  isync share <url>            Send a link to the phone
+  isync share <url> [--at <s>] Send a link to the phone (optional video offset)
   isync find                   Ring the phone
   isync speak [text]           Speak text on the phone (stdin if no text)
   isync messages               List phone SMS/MMS threads
@@ -98,7 +99,7 @@ Commands:
                                Print a shell completion script
 
 Requires the desktop app running for share / push / find / speak / media / messages / calls / call / phone / keyboard / screenshot /
-mirror / escrcpy / peers / notes / file / remote / status.
+mirror / escrcpy / peers / notes / file / remote / status / doctor.
 completions prints a script and does not need the desktop app.
 `);
   process.exit(exitCode);
@@ -288,6 +289,29 @@ async function main(): Promise<void> {
     console.log(
       `desktop ok · lan :${st.lanPort ?? "?"} · ${peer}${peerInfo}${rttInfo}${battInfo} · window ${st.windowVisible ? "visible" : "hidden"}`,
     );
+    return;
+  }
+
+  if (cmd === "doctor") {
+    await requireDesktop();
+    const { status, text } = await control("GET", "/v1/doctor");
+    if (status >= 400) {
+      console.error(text);
+      process.exit(1);
+    }
+    if (json) {
+      emitJson(JSON.parse(text));
+      return;
+    }
+    const body = JSON.parse(text) as {
+      overall?: string;
+      checks?: Array<{ severity: string; title: string; detail: string }>;
+    };
+    console.log(`doctor ${body.overall ?? "unknown"}`);
+    for (const check of body.checks ?? []) {
+      console.log(`  ${check.severity} · ${check.title}: ${check.detail}`);
+    }
+    if (body.overall === "fail") process.exit(1);
     return;
   }
 
@@ -574,19 +598,55 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "share") {
-    const urlArg = sub ?? (await readStdin());
+    const shareArgs = [sub, ...rest].filter((value): value is string =>
+      Boolean(value),
+    );
+    let timestampSeconds: number | undefined;
+    const positional: string[] = [];
+    for (let i = 0; i < shareArgs.length; i++) {
+      const arg = shareArgs[i]!;
+      if (arg === "--at") {
+        const raw = shareArgs[++i];
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          console.error("usage: isync share <url> [--at <seconds>]");
+          process.exit(1);
+        }
+        timestampSeconds = Math.floor(parsed);
+        continue;
+      }
+      if (arg.startsWith("--at=")) {
+        const parsed = Number(arg.slice("--at=".length));
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          console.error("usage: isync share <url> [--at <seconds>]");
+          process.exit(1);
+        }
+        timestampSeconds = Math.floor(parsed);
+        continue;
+      }
+      positional.push(arg);
+    }
+    const urlArg = positional.join(" ") || (await readStdin());
     const url = parseAllowedUrl(urlArg);
     if (!url) {
       console.error("need an http(s) url");
       process.exit(1);
     }
     await requireDesktop();
-    const { status, text } = await control("POST", "/v1/share", url);
+    const payload =
+      timestampSeconds != null
+        ? JSON.stringify({ url, timestampSeconds })
+        : url;
+    const { status, text } = await control("POST", "/v1/share", payload);
     if (status >= 400) {
       console.error(text);
       process.exit(1);
     }
-    console.log(`shared ${url}`);
+    console.log(
+      timestampSeconds != null
+        ? `shared ${url} @ ${timestampSeconds}s`
+        : `shared ${url}`,
+    );
     return;
   }
 
