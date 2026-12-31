@@ -81,6 +81,12 @@ import {
   type ClipboardHistoryEntry,
 } from "./services/clipboardHistory";
 import {
+  buildConnectionDoctorChecks,
+  doctorOverall,
+} from "./services/connectionDoctor";
+import { buildTimeline, filterTimeline } from "./services/timeline";
+import { parseShareControlPayload } from "./services/shareControl";
+import {
   type ClipboardRule,
   createClipboardRule,
   evaluateClipboardRules,
@@ -397,6 +403,7 @@ export default function App() {
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [pairPaste, setPairPaste] = useState("");
   const [sendUrl, setSendUrl] = useState("");
+  const [sendAtSeconds, setSendAtSeconds] = useState("");
   const [speakText, setSpeakText] = useState("");
   const [mirroredNotifications, setMirroredNotifications] = useState<
     MirroredNotificationRow[]
@@ -507,6 +514,7 @@ export default function App() {
     return loadClipboardHistory();
   });
   const [historyQuery, setHistoryQuery] = useState("");
+  const [timelineQuery, setTimelineQuery] = useState("");
   const [settings, setSettings] = useState<DesktopSettings>(() =>
     loadSettings(),
   );
@@ -1694,6 +1702,49 @@ export default function App() {
   const peerReachable = activePeerPath != null;
   // Clipboard/link/file send work over LAN or relay (same as Send link/file).
   const canSend = live || relayEnabled;
+  const doctorChecks = useMemo(
+    () =>
+      buildConnectionDoctorChecks({
+        listening: Boolean(lan?.status.listening),
+        lanPort: lan?.status.port ?? DEFAULT_PORT,
+        peerCount: peers.length,
+        activePeerId,
+        activePeerPath,
+        activePeerRttMs: activeRttMs,
+        relayEnabled,
+      }),
+    [
+      lan?.status.listening,
+      lan?.status.port,
+      peers.length,
+      activePeerId,
+      activePeerPath,
+      activeRttMs,
+      relayEnabled,
+    ],
+  );
+  const doctorStatus = doctorOverall(doctorChecks);
+  const timelineRows = useMemo(
+    () =>
+      filterTimeline(
+        buildTimeline({
+          clipboard: history,
+          files: recentFiles,
+          notifications: mirroredNotifications,
+          messages: messageThreads,
+          calls: callHistory,
+        }),
+        timelineQuery,
+      ),
+    [
+      history,
+      recentFiles,
+      mirroredNotifications,
+      messageThreads,
+      callHistory,
+      timelineQuery,
+    ],
+  );
 
   useEffect(() => {
     if (!peerReachable) {
@@ -1768,14 +1819,18 @@ export default function App() {
             const s = sessionRef.current;
             if (!s) return;
             try {
-              const url = parseAllowedUrl(e.payload) ?? e.payload.trim();
-              if (!parseAllowedUrl(url)) {
+              const share = parseShareControlPayload(e.payload);
+              if (!share) {
                 log(`isync share rejected: ${e.payload}`);
                 return;
               }
-              await s.sendShareUrl(url);
-              pushHistory(url, "out");
-              log(`isync share → ${url}`);
+              await s.sendShareUrl(share.url, share.timestampSeconds);
+              pushHistory(share.url, "out");
+              log(
+                share.timestampSeconds != null
+                  ? `isync share → ${share.url} @ ${share.timestampSeconds}s`
+                  : `isync share → ${share.url}`,
+              );
             } catch (err) {
               log(`isync share failed: ${String(err)}`);
             }
@@ -2204,6 +2259,7 @@ export default function App() {
     const snap = {
       activePeerId,
       activePeerPath,
+      relayEnabled,
       peers: peers.map((p) => {
         const batt = s?.deviceStatusFor(p.deviceId);
         return {
@@ -2325,7 +2381,9 @@ export default function App() {
     history,
     live,
     lan?.status.peerConnected,
+    lan?.status.listening,
     relays,
+    relayEnabled,
     relayStatus,
     peerReachable,
     log,
@@ -3427,11 +3485,26 @@ export default function App() {
       toast("URL not allowed", "err");
       return;
     }
+    const atRaw = sendAtSeconds.trim();
+    let timestampSeconds: number | undefined;
+    if (atRaw) {
+      const parsed = Number(atRaw);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        log("timestamp not allowed");
+        toast("Start-at seconds must be 0 or more", "err");
+        return;
+      }
+      timestampSeconds = Math.floor(parsed);
+    }
     // sendBody already falls back to the relay when LAN is down.
     try {
-      await session.sendShareUrl(url);
+      await session.sendShareUrl(url, timestampSeconds);
       pushHistory(url, "out");
-      log(`sent link ${url}`);
+      log(
+        timestampSeconds != null
+          ? `sent link ${url} @ ${timestampSeconds}s`
+          : `sent link ${url}`,
+      );
       toast("Link sent", "ok");
     } catch (e) {
       const peerId = session.activeDeviceId;
@@ -5003,6 +5076,32 @@ export default function App() {
                 />
               </label>
             </article>
+
+            <article className="card">
+              <div className="card-header">
+                <h2>Connection Doctor</h2>
+                <span
+                  className={`pill ${doctorStatus === "ok" ? "live" : "warn"}`}
+                >
+                  {doctorStatus}
+                </span>
+              </div>
+              <p className="hint">
+                Read-only checks from the current LAN, relay, RTT, and firewall
+                state. Nothing is changed automatically. If a check fails, see
+                the troubleshooting guide for firewall and Wi-Fi notes.
+              </p>
+              <ul className="history">
+                {doctorChecks.map((check) => (
+                  <li key={check.id}>
+                    <strong>
+                      {check.severity.toUpperCase()} · {check.title}
+                    </strong>
+                    <span className="muted small">{check.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            </article>
           </div>
         ) : null}
 
@@ -5035,6 +5134,19 @@ export default function App() {
                   aria-label="URL to send"
                   disabled={!live && !relayEnabled}
                 />
+                <label className="stack">
+                  Start at (seconds, optional)
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={sendAtSeconds}
+                    onChange={(e) => setSendAtSeconds(e.target.value)}
+                    placeholder="YouTube / Vimeo offset"
+                    aria-label="Video start offset in seconds"
+                    disabled={!live && !relayEnabled}
+                  />
+                </label>
                 <div className="drop-zone">
                   <div className="drop-zone-left">
                     <span
@@ -6669,126 +6781,164 @@ export default function App() {
         ) : null}
 
         {tab === "history" ? (
-          <article className="card">
-            <h2>Clipboard history</h2>
-            {!live ? <p className="hint">{offlineHint}</p> : null}
-            <input
-              type="search"
-              placeholder="Search history…"
-              value={historyQuery}
-              onChange={(e) => setHistoryQuery(e.target.value)}
-              aria-label="Search clipboard history"
-            />
-            {history.length === 0 ? (
-              <p className="muted small">Nothing yet.</p>
-            ) : (
-              (() => {
-                const visible = sortClipboardHistory(
-                  filterClipboardHistory(history, historyQuery),
-                );
-                if (visible.length === 0) {
-                  return (
-                    <p className="muted small">No matches for that query.</p>
+          <div className="stack">
+            <article className="card">
+              <h2>Timeline</h2>
+              <p className="hint">
+                Local activity from clipboard, files, notifications, messages,
+                and calls. Search stays on this PC.
+              </p>
+              <input
+                type="search"
+                placeholder="Search timeline…"
+                value={timelineQuery}
+                onChange={(e) => setTimelineQuery(e.target.value)}
+                aria-label="Search timeline"
+              />
+              {timelineRows.length === 0 ? (
+                <p className="muted small">
+                  {timelineQuery.trim()
+                    ? "No matches for that query."
+                    : "Nothing yet."}
+                </p>
+              ) : (
+                <ul className="history">
+                  {timelineRows.slice(0, 50).map((row) => (
+                    <li key={row.id}>
+                      <strong>
+                        {row.kind} · {row.title}
+                      </strong>
+                      <span className="muted small">
+                        {row.detail}
+                        {row.ts != null
+                          ? ` · ${formatRelativeTime(row.ts)}`
+                          : " · undated"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </article>
+            <article className="card">
+              <h2>Clipboard history</h2>
+              {!live ? <p className="hint">{offlineHint}</p> : null}
+              <input
+                type="search"
+                placeholder="Search history…"
+                value={historyQuery}
+                onChange={(e) => setHistoryQuery(e.target.value)}
+                aria-label="Search clipboard history"
+              />
+              {history.length === 0 ? (
+                <p className="muted small">Nothing yet.</p>
+              ) : (
+                (() => {
+                  const visible = sortClipboardHistory(
+                    filterClipboardHistory(history, historyQuery),
                   );
-                }
-                return (
-                  <ul className="history">
-                    {visible.map((entry) => (
-                      <li key={entry.id}>
-                        <button
-                          type="button"
-                          className="linkish"
-                          onClick={() => void copyHistoryEntry(entry)}
-                          title="Copy"
-                        >
-                          {entry.pinned ? "📌 " : ""}[{entry.direction}]
-                          {entry.kind === "image" ? " 🖼 " : " "}
-                          {entry.text.slice(0, 120)}
-                          {entry.text.length > 120 ? "…" : ""}
-                        </button>
-                        <button
-                          type="button"
-                          className="ghost"
-                          onClick={() => void copyHistoryEntry(entry)}
-                          title="Copy to clipboard"
-                        >
-                          Copy
-                        </button>
-                        <button
-                          type="button"
-                          className="ghost"
-                          onClick={() => {
-                            const { entries } = toggleClipboardHistoryPin(
-                              entry.id,
-                            );
-                            setHistory(entries);
-                          }}
-                          title={entry.pinned ? "Unpin" : "Pin"}
-                        >
-                          {entry.pinned ? "Unpin" : "Pin"}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!canSend}
-                          onClick={() => void resendHistory(entry)}
-                        >
-                          Send
-                        </button>
-                        <button
-                          type="button"
-                          className="ghost"
-                          onClick={() => {
-                            const { entries, removed } = removeClipboardHistory(
-                              entry.id,
-                            );
-                            setHistory(entries);
-                            if (
-                              removed &&
-                              (removed.kind ?? "text") === "text"
-                            ) {
-                              void sessionRef.current
-                                ?.sendClipboardHistoryDelete({
-                                  id: removed.id,
-                                  updatedAt: Date.now(),
-                                })
-                                .catch((e) =>
-                                  log(
-                                    `history delete sync: ${e instanceof Error ? e.message : String(e)}`,
-                                  ),
-                                );
-                            }
-                          }}
-                        >
-                          Remove
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                );
-              })()
-            )}
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => {
-                const prev = clearClipboardHistory();
-                setHistory([]);
-                for (const row of prev) {
-                  if ((row.kind ?? "text") !== "text") continue;
-                  void sessionRef.current
-                    ?.sendClipboardHistoryDelete({
-                      id: row.id,
-                      updatedAt: Date.now(),
-                    })
-                    .catch(() => {
-                      /* best-effort */
-                    });
-                }
-              }}
-            >
-              Clear history
-            </button>
-          </article>
+                  if (visible.length === 0) {
+                    return (
+                      <p className="muted small">No matches for that query.</p>
+                    );
+                  }
+                  return (
+                    <ul className="history">
+                      {visible.map((entry) => (
+                        <li key={entry.id}>
+                          <button
+                            type="button"
+                            className="linkish"
+                            onClick={() => void copyHistoryEntry(entry)}
+                            title="Copy"
+                          >
+                            {entry.pinned ? "📌 " : ""}[{entry.direction}]
+                            {entry.kind === "image" ? " 🖼 " : " "}
+                            {entry.text.slice(0, 120)}
+                            {entry.text.length > 120 ? "…" : ""}
+                          </button>
+                          <button
+                            type="button"
+                            className="ghost"
+                            onClick={() => void copyHistoryEntry(entry)}
+                            title="Copy to clipboard"
+                          >
+                            Copy
+                          </button>
+                          <button
+                            type="button"
+                            className="ghost"
+                            onClick={() => {
+                              const { entries } = toggleClipboardHistoryPin(
+                                entry.id,
+                              );
+                              setHistory(entries);
+                            }}
+                            title={entry.pinned ? "Unpin" : "Pin"}
+                          >
+                            {entry.pinned ? "Unpin" : "Pin"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canSend}
+                            onClick={() => void resendHistory(entry)}
+                          >
+                            Send
+                          </button>
+                          <button
+                            type="button"
+                            className="ghost"
+                            onClick={() => {
+                              const { entries, removed } =
+                                removeClipboardHistory(entry.id);
+                              setHistory(entries);
+                              if (
+                                removed &&
+                                (removed.kind ?? "text") === "text"
+                              ) {
+                                void sessionRef.current
+                                  ?.sendClipboardHistoryDelete({
+                                    id: removed.id,
+                                    updatedAt: Date.now(),
+                                  })
+                                  .catch((e) =>
+                                    log(
+                                      `history delete sync: ${e instanceof Error ? e.message : String(e)}`,
+                                    ),
+                                  );
+                              }
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  );
+                })()
+              )}
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => {
+                  const prev = clearClipboardHistory();
+                  setHistory([]);
+                  for (const row of prev) {
+                    if ((row.kind ?? "text") !== "text") continue;
+                    void sessionRef.current
+                      ?.sendClipboardHistoryDelete({
+                        id: row.id,
+                        updatedAt: Date.now(),
+                      })
+                      .catch(() => {
+                        /* best-effort */
+                      });
+                  }
+                }}
+              >
+                Clear history
+              </button>
+            </article>
+          </div>
         ) : null}
 
         {tab === "settings" ? (

@@ -11,6 +11,7 @@ export const COMMAND_TREE: Record<
   { subs?: string[]; flags?: string[] }
 > = {
   status: {},
+  doctor: {},
   show: {},
   find: {},
   speak: {},
@@ -31,7 +32,7 @@ export const COMMAND_TREE: Record<
   phone: {
     subs: ["torch", "dnd", "ringer", "volume", "brightness"],
   },
-  share: {},
+  share: { flags: ["--at"] },
   peers: {},
   peer: { subs: ["use"] },
   notes: { subs: ["list", "add"] },
@@ -53,6 +54,7 @@ export const TOP_LEVEL_COMMANDS = Object.keys(COMMAND_TREE);
 /** Commands that support machine-readable `--json` output. */
 export const JSON_COMMANDS = [
   "status",
+  "doctor",
   "peers",
   "notes",
   "clipboard",

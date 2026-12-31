@@ -101,6 +101,7 @@ import {
   notificationDismissBody,
   notificationReplyBody,
   sanitizeNotificationActions,
+  applyShareTimestamp,
   parseAllowedUrl,
   parseFrame,
   parsePairHandshake,
@@ -872,7 +873,11 @@ export class SyncSession {
           this.handlers.onLog("drop: url not allowed");
           return;
         }
-        await this.handlers.onShareUrl(url, body.from);
+        const opened =
+          payload.type === "share_url"
+            ? applyShareTimestamp(url, payload.timestampSeconds)
+            : url;
+        await this.handlers.onShareUrl(opened, body.from);
         break;
       }
       case "clipboard_update":
@@ -1474,11 +1479,15 @@ export class SyncSession {
     }
   }
 
-  async sendShareUrl(urlInput: string): Promise<void> {
+  async sendShareUrl(
+    urlInput: string,
+    timestampSeconds?: number,
+  ): Promise<void> {
     const body = shareUrlBody(
       this.local.deviceId,
       urlInput,
       this.peer?.deviceId,
+      timestampSeconds,
     );
     if (!body) throw new Error("url not allowed");
     await this.sendBody(body);

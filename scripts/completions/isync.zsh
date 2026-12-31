@@ -5,7 +5,7 @@
 
 _isync() {
   local -a commands
-  commands=("status" "show" "find" "speak" "messages" "calls" "call" "media" "phone" "share" "peers" "peer" "notes" "file" "remote" "clipboard" "keyboard" "screenshot" "mirror" "escrcpy" "completions")
+  commands=("status" "doctor" "show" "find" "speak" "messages" "calls" "call" "media" "phone" "share" "peers" "peer" "notes" "file" "remote" "clipboard" "keyboard" "screenshot" "mirror" "escrcpy" "completions")
 
   _arguments -C \
     '--json[Machine-readable JSON for status/peers/notes/clipboard history]' \
@@ -20,6 +20,7 @@ _isync() {
     args)
       case $words[1] in
     "status") ;;
+    "doctor") ;;
     "show") ;;
     "find") ;;
     "speak") ;;
