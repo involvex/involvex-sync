@@ -162,6 +162,12 @@ export const KEYBOARD_KEY_IDS: readonly KeyboardKeyId[] = [
 export type ShareUrlPayload = {
   type: "share_url";
   url: string;
+  /**
+   * Optional playback offset in whole seconds. Older peers ignore it.
+   * Receivers apply it only for recognised video hosts, then re-check the
+   * URL allowlist before opening.
+   */
+  timestampSeconds?: number;
 };
 
 export type ClipboardUpdatePayload = {
