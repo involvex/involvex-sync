@@ -4,13 +4,18 @@ import {
   MAX_CLIPBOARD_IMAGE_BYTES,
   buildPairingPayload,
   deviceFingerprint,
+  flattenRelativePath,
   fromBase64,
+  hashBytes,
+  isFreshFolderSyncStatus,
   looksLikeUrl,
   pairingQrText,
   pairingSas,
   parsePairingQr,
   photoBackupRelativePath,
   mmsAttachmentRelativePath,
+  planFolderSyncReceive,
+  resolveFolderSyncMode,
   type PairAcceptPayload,
 } from "@involvex/protocol";
 import { useCameraPermissions } from "expo-camera";
@@ -162,6 +167,7 @@ import {
   type MobileAppSettings,
 } from "./appSettings";
 import {
+  baselineFor,
   isSynced,
   loadLedger,
   markSynced,
@@ -327,6 +333,8 @@ export type SessionContextValue = {
   sendPendingFiles: () => Promise<void>;
   /** Phone→PC folder sync status for Files UI. */
   folderSyncStatus: string;
+  /** Peer's two-way opt-in from `folder_sync_status` (null = not reported). */
+  folderSyncPeerTwoWay: boolean | null;
   pickFolderSyncFolder: () => Promise<void>;
   clearFolderSyncFolder: () => Promise<void>;
   setFolderSyncFromIncoming: () => Promise<void>;
@@ -462,6 +470,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [vaultUnlocked, setVaultUnlocked] = useState(false);
   const [vaultUnlockEpoch, setVaultUnlockEpoch] = useState(0);
   const [folderSyncStatus, setFolderSyncStatus] = useState("idle");
+  const [folderSyncPeerTwoWay, setFolderSyncPeerTwoWay] = useState<
+    boolean | null
+  >(null);
+  const peerFolderSyncRef = useRef<{
+    twoWayEnabled: boolean;
+    ts: number;
+  } | null>(null);
   const sessionRef = useRef<MobileSession | null>(null);
   const catchUpSharedToPeerRef = useRef<(deviceId: string) => Promise<void>>(
     async () => {},
@@ -877,14 +892,96 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await Clipboard.setStringAsync(text);
         await pushHistory(text, "in");
       },
+      onFolderSyncStatus: (status) => {
+        peerFolderSyncRef.current = {
+          twoWayEnabled: status.enabled && status.twoWayEnabled,
+          ts: status.ts,
+        };
+        setFolderSyncPeerTwoWay(status.enabled && status.twoWayEnabled);
+      },
       onFileTransfer: async (file) => {
         try {
           const mime = file.mimeType || guessMime(file.name);
+          // Two-way conflict planning (opt-in both sides). Any failure
+          // falls through to the legacy save below — never blocks a file.
+          let plannedSaveRelativePath: string | undefined;
+          let plannedKind: string | null = null;
+          let incomingHashForLedger: string | undefined;
+          const isPlainFile = !file.purpose || file.purpose === "file";
+          if (
+            isPlainFile &&
+            file.folderSyncMode === "two-way" &&
+            appSettingsRef.current.folderSyncTwoWayEnabled &&
+            file.relativePath
+          ) {
+            try {
+              const relPath = file.relativePath;
+              const incomingHash =
+                file.hash ?? hashBytes(fromBase64(file.dataBase64));
+              const flat = flattenRelativePath(relPath);
+              let localRef: {
+                size: number;
+                mtimeMs: number;
+                hash?: string;
+              } | null = null;
+              const safUriForPlan =
+                appSettingsRef.current.incomingFilesUri.trim();
+              if (safUriForPlan) {
+                const candidates = await listWatchCandidates(safUriForPlan);
+                const found = candidates.find(
+                  (c) => c.relativePath === relPath,
+                );
+                if (found) {
+                  const existingB64 = await FileSystem.readAsStringAsync(
+                    found.uri,
+                    { encoding: FileSystem.EncodingType.Base64 },
+                  );
+                  localRef = {
+                    size: found.size,
+                    mtimeMs: found.mtimeMs,
+                    hash: hashBytes(fromBase64(existingB64)),
+                  };
+                }
+              }
+              const baseline =
+                baselineFor(folderSyncLedgerRef.current, flat) ??
+                (file.syncBaseHash
+                  ? { size: 0, mtimeMs: 0, hash: file.syncBaseHash }
+                  : null);
+              const plan = planFolderSyncReceive({
+                mode: "two-way",
+                baseline,
+                local: localRef,
+                incoming: {
+                  size: file.size,
+                  mtimeMs: file.mtimeMs ?? 0,
+                  hash: incomingHash,
+                },
+                relativePath: relPath,
+              });
+              if (
+                plan.kind === "keep-local" ||
+                plan.kind === "already-in-sync"
+              ) {
+                log(
+                  `folder sync ${plan.kind} ${relPath} (local kept, nothing saved)`,
+                );
+                return;
+              }
+              plannedSaveRelativePath = plan.saveRelativePath;
+              plannedKind = plan.kind;
+              incomingHashForLedger = incomingHash;
+            } catch {
+              plannedSaveRelativePath = undefined;
+              plannedKind = null;
+              incomingHashForLedger = undefined;
+            }
+          }
           const safUri = appSettingsRef.current.incomingFilesUri.trim();
           if (safUri) {
             const { parentUri, fileName } = await resolveSafSaveTarget(
               safUri,
-              file.relativePath,
+              plannedSaveRelativePath ?? file.relativePath,
               file.name,
             );
             const created =
@@ -898,6 +995,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               file.dataBase64,
               { encoding: FileSystem.EncodingType.Base64 },
             );
+            if (plannedKind === "conflict") {
+              log(
+                `folder sync conflict copy → ${plannedSaveRelativePath ?? fileName}`,
+              );
+            } else if (
+              plannedKind === "accept-incoming" &&
+              incomingHashForLedger &&
+              file.relativePath &&
+              file.mtimeMs != null
+            ) {
+              folderSyncLedgerRef.current = await markSynced(
+                folderSyncLedgerRef.current,
+                flattenRelativePath(file.relativePath),
+                file.size,
+                file.mtimeMs,
+                incomingHashForLedger,
+              );
+            }
             const where = file.relativePath ? file.relativePath : fileName;
             log(`saved file → ${where} (${file.size} B)`);
             return;
@@ -908,7 +1023,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             log(`recv file ${file.name} (pick a save folder in Features)`);
             return;
           }
-          const plan = planSafSave(file.relativePath, file.name);
+          const plan = planSafSave(
+            plannedSaveRelativePath ?? file.relativePath,
+            file.name,
+          );
           const sub = plan.dirs.filter(Boolean).join("/");
           const dir = `${root}involvex-Sync/${sub ? `${sub}/` : ""}`;
           await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
@@ -1733,6 +1851,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       clearInterval(id);
     };
   }, [session, appSettings.photosEnabled, appSettings.photoBackupEnabled]);
+
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    const push = () => {
+      if (cancelled || !session.isOpen) return;
+      session.sendFolderSyncStatus({
+        enabled: appSettings.folderSyncEnabled,
+        twoWayEnabled: appSettings.folderSyncTwoWayEnabled,
+      });
+    };
+    push();
+    const id = setInterval(push, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [
+    session,
+    appSettings.folderSyncEnabled,
+    appSettings.folderSyncTwoWayEnabled,
+  ]);
 
   useEffect(() => {
     if (!session) return;
@@ -3131,17 +3271,41 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setFolderSyncStatus(`syncing ${label}…`);
         try {
           const file = await readWatchFile(item);
+          const contentHash = hashBytes(file.data);
+          const peerTwoWay =
+            peerFolderSyncRef.current != null &&
+            isFreshFolderSyncStatus(peerFolderSyncRef.current.ts) &&
+            peerFolderSyncRef.current.twoWayEnabled;
+          const syncMode = resolveFolderSyncMode({
+            localEnabled: appSettingsRef.current.folderSyncEnabled,
+            localTwoWayEnabled: appSettingsRef.current.folderSyncTwoWayEnabled,
+            peerTwoWayEnabled: peerTwoWay,
+          });
+          const ledgerName = watchLedgerName(item);
+          const baseline =
+            syncMode === "two-way"
+              ? baselineFor(folderSyncLedgerRef.current, ledgerName)
+              : null;
           await s.sendFile({
             name: file.name,
             mimeType: file.mimeType,
             data: file.data,
             relativePath: file.relativePath,
+            ...(syncMode === "two-way"
+              ? {
+                  folderSyncMode: syncMode,
+                  hash: contentHash,
+                  syncBaseHash: baseline?.hash,
+                  mtimeMs: item.mtimeMs,
+                }
+              : {}),
           });
           folderSyncLedgerRef.current = await markSynced(
             folderSyncLedgerRef.current,
-            watchLedgerName(item),
+            ledgerName,
             item.size,
             item.mtimeMs,
+            syncMode === "two-way" ? contentHash : undefined,
           );
           folderSyncLastErrorRef.current = null;
           log(`folder sync → PC: ${label} (${item.size} B)`);
@@ -3522,6 +3686,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     pickAndSendFile,
     sendPendingFiles,
     folderSyncStatus,
+    folderSyncPeerTwoWay,
     pickFolderSyncFolder,
     clearFolderSyncFolder,
     setFolderSyncFromIncoming,

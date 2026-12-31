@@ -69,6 +69,11 @@ export type MobileAppSettings = {
   driveUploadEnabled: boolean;
   /** Opt-in phone→PC folder sync from a SAF watch folder. */
   folderSyncEnabled: boolean;
+  /**
+   * Opt in to two-way folder sync with conflict copies. Default false;
+   * only effective when the peer has opted in too. Deletions never sync.
+   */
+  folderSyncTwoWayEnabled: boolean;
   /** SAF tree URI for the watch folder (content://…). */
   folderSyncUri: string;
   /** Friendly label for the watch folder. */
@@ -113,6 +118,7 @@ export const defaultMobileAppSettings: MobileAppSettings = {
   driveFolderId: "",
   driveUploadEnabled: false,
   folderSyncEnabled: false,
+  folderSyncTwoWayEnabled: false,
   folderSyncUri: "",
   folderSyncLabel: "",
   fileLanOnly: false,
@@ -217,6 +223,10 @@ export async function loadAppSettings(): Promise<MobileAppSettings> {
         typeof parsed.folderSyncEnabled === "boolean"
           ? parsed.folderSyncEnabled
           : defaults.folderSyncEnabled,
+      folderSyncTwoWayEnabled:
+        typeof parsed.folderSyncTwoWayEnabled === "boolean"
+          ? parsed.folderSyncTwoWayEnabled
+          : defaults.folderSyncTwoWayEnabled,
       folderSyncUri:
         typeof parsed.folderSyncUri === "string"
           ? parsed.folderSyncUri
@@ -312,6 +322,10 @@ export async function saveAppSettings(
       typeof patch.folderSyncEnabled === "boolean"
         ? patch.folderSyncEnabled
         : current.folderSyncEnabled,
+    folderSyncTwoWayEnabled:
+      typeof patch.folderSyncTwoWayEnabled === "boolean"
+        ? patch.folderSyncTwoWayEnabled
+        : current.folderSyncTwoWayEnabled,
     folderSyncUri:
       typeof patch.folderSyncUri === "string"
         ? patch.folderSyncUri.trim()

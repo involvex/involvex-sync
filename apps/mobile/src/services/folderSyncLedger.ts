@@ -1,5 +1,10 @@
 import * as FileSystem from "expo-file-system/legacy";
-import { isSyncedEntry, ledgerKey as makeLedgerKey } from "./folderSyncHelpers";
+import {
+  baselineForEntry,
+  isSyncedEntry,
+  ledgerKey as makeLedgerKey,
+  type LedgerBaseline,
+} from "./folderSyncHelpers";
 
 const FILE = `${FileSystem.documentDirectory ?? ""}invx-folder-sync-ledger.json`;
 
@@ -8,6 +13,8 @@ export type LedgerKey = string;
 export type LedgerEntry = {
   size: number;
   mtimeMs: number;
+  /** sha256 hex of the synced content (two-way sends only; legacy rows omit it). */
+  hash?: string;
 };
 
 export type FolderSyncLedger = Record<LedgerKey, LedgerEntry>;
@@ -45,15 +52,31 @@ export function isSynced(
   return isSyncedEntry(ledger, relativeName, size, mtimeMs);
 }
 
+export function baselineFor(
+  ledger: FolderSyncLedger,
+  relativeName: string,
+): LedgerBaseline | null {
+  return baselineForEntry(ledger, relativeName);
+}
+
 export async function markSynced(
   ledger: FolderSyncLedger,
   relativeName: string,
   size: number,
   mtimeMs: number,
+  hash?: string,
 ): Promise<FolderSyncLedger> {
+  const clean =
+    typeof hash === "string" && /^[0-9a-fA-F]{64}$/.test(hash.trim())
+      ? hash.trim().toLowerCase()
+      : undefined;
   const next: FolderSyncLedger = {
     ...ledger,
-    [ledgerKey(relativeName, size, mtimeMs)]: { size, mtimeMs },
+    [ledgerKey(relativeName, size, mtimeMs)]: {
+      size,
+      mtimeMs,
+      ...(clean ? { hash: clean } : {}),
+    },
   };
   const keys = Object.keys(next);
   if (keys.length > 500) {

@@ -8,7 +8,10 @@ import {
   MAX_FILE_ACK_BITMAP_CHARS,
   MAX_PHOTO_THUMB_BYTES,
   normalizeFileTransferPurpose,
+  normalizeFolderSyncMode,
+  sanitizeFolderSyncHash,
   type FileTransferPurpose,
+  type FolderSyncMode,
 } from "./types";
 
 export type ChunkPlan = {
@@ -255,6 +258,12 @@ export class ChunkAssembler {
   readonly hash?: string;
   /** Optional relative path under the receiver save folder. */
   readonly relativePath?: string;
+  /** Folder-sync two-way declaration from the offer (undefined = legacy). */
+  readonly folderSyncMode?: FolderSyncMode;
+  /** Folder-sync two-way baseline hash from the offer, when usable. */
+  readonly syncBaseHash?: string;
+  /** Folder-sync two-way sender mtime (epoch ms) from the offer. */
+  readonly mtimeMs?: number;
   private parts: (Uint8Array | null)[];
   private received = 0;
 
@@ -267,6 +276,9 @@ export class ChunkAssembler {
     purpose?: FileTransferPurpose;
     hash?: string;
     relativePath?: string;
+    folderSyncMode?: FolderSyncMode;
+    syncBaseHash?: string;
+    mtimeMs?: number;
   }) {
     const purpose = normalizeFileTransferPurpose(offer.purpose);
     if (purpose === "clipboard") {
@@ -287,6 +299,14 @@ export class ChunkAssembler {
     this.totalChunks = offer.totalChunks;
     this.purpose = purpose;
     this.hash = offer.hash;
+    this.folderSyncMode = normalizeFolderSyncMode(offer.folderSyncMode);
+    this.syncBaseHash = sanitizeFolderSyncHash(offer.syncBaseHash);
+    this.mtimeMs =
+      typeof offer.mtimeMs === "number" &&
+      Number.isFinite(offer.mtimeMs) &&
+      offer.mtimeMs >= 0
+        ? Math.floor(offer.mtimeMs)
+        : undefined;
     this.relativePath = normalizeRelativePath(offer.relativePath);
     this.parts = Array.from({ length: offer.totalChunks }, () => null);
   }
@@ -336,6 +356,8 @@ export class ChunkAssembler {
     hash?: string;
     purpose?: FileTransferPurpose;
     relativePath?: string;
+    folderSyncMode?: FolderSyncMode;
+    syncBaseHash?: string;
   }): boolean {
     if (offer.size !== this.size || offer.totalChunks !== this.totalChunks) {
       return false;
@@ -346,6 +368,18 @@ export class ChunkAssembler {
     if (this.hash && offer.hash && this.hash !== offer.hash) return false;
     const relativePath = normalizeRelativePath(offer.relativePath);
     if ((this.relativePath ?? "") !== (relativePath ?? "")) return false;
+    if (
+      normalizeFolderSyncMode(offer.folderSyncMode) !==
+      (this.folderSyncMode ?? undefined)
+    ) {
+      return false;
+    }
+    if (
+      (sanitizeFolderSyncHash(offer.syncBaseHash) ?? "") !==
+      (this.syncBaseHash ?? "")
+    ) {
+      return false;
+    }
     return true;
   }
 

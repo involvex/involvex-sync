@@ -90,6 +90,11 @@ describe("collectWatchCandidates", () => {
       children: {
         ".hidden": { kind: "file", size: 5, mtimeMs: 1 },
         "skip.tmp": { kind: "file", size: 5, mtimeMs: 1 },
+        "ok.conflict-20261231T101600000-bbbbbbbb.txt": {
+          kind: "file",
+          size: 5,
+          mtimeMs: 1,
+        },
         empty: { kind: "file", size: 0, mtimeMs: 1 },
         "ok.txt": { kind: "file", size: 4, mtimeMs: 1 },
       },
