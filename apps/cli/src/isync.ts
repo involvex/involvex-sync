@@ -372,6 +372,12 @@ async function main(): Promise<void> {
 
   if (cmd === "calls") {
     await requireDesktop();
+    const refresh = await control("POST", "/v1/calls");
+    if (refresh.status >= 400) {
+      console.error(refresh.text);
+      process.exit(1);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
     const { status, text } = await control("GET", "/v1/calls");
     if (status >= 400) {
       console.error(text);
@@ -383,7 +389,7 @@ async function main(): Promise<void> {
     }
     try {
       const rows = JSON.parse(text) as Array<{
-        name?: string | null;
+        name?: string;
         number?: string;
         kind?: string;
       }>;
@@ -392,10 +398,8 @@ async function main(): Promise<void> {
         return;
       }
       for (const row of rows) {
-        const who = (row.name || "").trim() || row.number || "?";
-        console.log(
-          `${row.kind ?? "call"} · ${who} · ${row.number ?? ""}`.trim(),
-        );
+        const who = (row.name || row.number || "?").trim();
+        console.log(`${row.kind ?? "call"} · ${who}`);
       }
     } catch {
       console.log(text);
@@ -405,7 +409,7 @@ async function main(): Promise<void> {
 
   if (cmd === "call") {
     await requireDesktop();
-    const number = (sub ?? rest[0] ?? "").trim() || (await readStdin());
+    const number = (sub ?? rest[0] ?? "").trim();
     if (!number) {
       console.error("usage: isync call <number>");
       process.exit(1);
@@ -419,7 +423,7 @@ async function main(): Promise<void> {
       console.error(text);
       process.exit(1);
     }
-    console.log("call requested");
+    console.log("call dial requested");
     return;
   }
 

@@ -29,8 +29,8 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `phone_control`, `phone_quick_state`, `photo_list_request`, `photo_list`,
 `photo_fetch`, `photo_status`, `message_status`, `message_thread_request`,
 `message_thread`, `message_list_request`, `message_incoming`, `message_send`,
-`message_send_result`, `message_mms_fetch`, `call_state`, `call_status`,
-`call_log_request`, `call_log`, `call_dial`, `call_dial_result`.
+`message_send_result`, `message_mms_fetch`, `call_status`, `call_state`,
+`call_history_request`, `call_history`, `call_dial`, `call_dial_result`.
 
 Chunked files: soft cap 100 MiB, ~64 KiB decoded chunks, `sha256` on
 `file_done`. Legacy `file_transfer` remains for ≤2 MiB.
@@ -184,34 +184,34 @@ LAN-only / relay rate policy. No new image or media payload.
 and relay-safe. When `denied` is true the desktop inbox falls back to
 replyable mirrored notifications only.
 
-`call_state`: phone → PC. `{ number, name?, direction, phase, ts }`.
-`direction` is `in` | `out`. `phase` is `ringing` | `offhook` | `idle`.
-`number` may be empty when Android withholds it. Text-sized and relay-safe.
-Receivers drop samples older than `CALL_STATE_MAX_AGE_MS` (2 minutes).
-Honoured on the desktop only when **Show phone calls** is on. No audio.
-
-`call_status`: phone → PC. `{ enabled, denied, canCall, ts }`. `denied` is
-true when `READ_CALL_LOG` or `READ_PHONE_STATE` is missing.
-
-`call_log_request`: PC → phone. `{ requestId, offset?, limit? }`. Limit is
-capped at `MAX_CALL_LOG_PAGE` (12). The phone answers only when
+`call_history_request`: PC → phone. `{ requestId, offset?, limit? }`. Limit
+is capped at `MAX_CALL_HISTORY_PAGE` (12). The phone answers only when
 **Share calls with PC** is on.
 
-`call_log`: phone → PC. One page of CallLog rows (`id`, `number`, `name?`,
-`date`, `durationSec`, `kind`). `kind` is `in` | `out` | `missed` |
-`rejected` | `blocked` | `voicemail` | `other`. `denied: true` when
-`READ_CALL_LOG` is missing.
+`call_history`: phone → PC. One page of CallLog rows (`id`, `number`,
+`name`, `date`, `durationSec`, `kind`). `denied: true` when `READ_CALL_LOG`
+is missing. Numbers must be dialable or empty (withheld).
+
+`call_state`: phone → PC. `{ state, direction, number, name, ts }` where
+`state` is `idle` | `ringing` | `offhook` and `direction` is `in` | `out`.
+Receivers drop samples older than `CALL_STATE_MAX_AGE_MS` (2 minutes).
+Text-sized and relay-safe. No audio. LAN-first; the text notice may fall
+back to the relay.
 
 `call_dial`: PC → phone. `{ requestId, number }`. `number` must be a
-dialable phone number (digits, optional `+`, separators). URLs and MMI
-codes are dropped. Honoured only when **Share calls with PC** is on and
-`CALL_PHONE` is granted. The phone starts `ACTION_CALL`.
+dialable phone number. Honoured only when **Share calls with PC** is on
+and `CALL_PHONE` is granted. The phone starts `ACTION_CALL`.
 
-`call_dial_result`: phone → PC. `{ requestId, ok, error? }`.
+`call_dial_result`: phone → PC. `{ requestId, ok, error? }`. Denied
+`CALL_PHONE` returns `ok: false` with an actionable error.
 
-Answer, decline, and hang-up are not on the wire. `TelecomManager`
-answer/end APIs are deprecated and the reliable path is the default-dialer
-`InCallService` role, which this app does not take.
+`call_status`: phone → PC. `{ enabled, denied, canDial, ts }`. Text-sized
+and relay-safe. When `denied` is true the desktop hides CallLog history;
+ringing notice still works if `READ_PHONE_STATE` is granted.
+
+Answer / decline / hangup are **not** on the wire. Android 10+ requires the
+default-dialer role (`InCallService`) for those actions. This app does not
+take that role.
 
 `adb_screencap_request`: phone → PC asks for a local `adb screencap`. Desktop
 honours it only when Settings → “Allow phone to request ADB screenshot” is on

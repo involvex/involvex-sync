@@ -617,4 +617,102 @@ describe("MobileSession multi-host sockets", () => {
     await session.handleIncomingRaw(serializeFrame(frame), desk.deviceId);
     expect(fetches).toEqual(["44"]);
   });
+
+  test("honours call_history_request and replies with call_history", async () => {
+    const MobileSession = await loadSession();
+    const phone = generateDeviceKeys();
+    const requests: string[] = [];
+    const session = new MobileSession(stored(phone, "Phone"), {
+      onShareUrl: () => {},
+      onClipboard: () => {},
+      onStatus: () => {},
+      onLog: () => {},
+      onCallHistoryRequest: (request) => {
+        requests.push(request.requestId);
+        session.sendCallHistory({
+          requestId: request.requestId,
+          calls: [
+            {
+              id: "4",
+              number: "5550100",
+              name: "Ada",
+              date: 1,
+              durationSec: 3,
+              kind: "missed",
+            },
+          ],
+          total: 1,
+        });
+      },
+    });
+    const desk = generateDeviceKeys();
+    session.setPeers([peer(desk, "Desk", "192.168.1.10")], lanTransport);
+    session.connectAll();
+    await flush();
+    const ws = sockets[0];
+    if (!ws) throw new Error("expected socket");
+    const frame = encryptFrame(
+      {
+        v: 1,
+        id: "ch-req",
+        from: desk.deviceId,
+        ts: Date.now(),
+        payload: {
+          type: "call_history_request" as const,
+          requestId: "ch-1",
+          offset: 0,
+          limit: 12,
+        },
+      },
+      desk,
+      peerKeys(phone),
+    );
+    await session.handleIncomingRaw(serializeFrame(frame), desk.deviceId);
+    expect(requests).toEqual(["ch-1"]);
+    const replyRaw = ws.sent.at(-1);
+    if (!replyRaw) throw new Error("expected call_history");
+    const replyFrame = parseFrame(replyRaw);
+    expect(replyFrame).not.toBeNull();
+    if (!replyFrame) return;
+    const opened = decryptFrame(replyFrame, desk, peerKeys(phone));
+    expect(opened).toMatchObject({ ok: true });
+    if (!opened.ok) return;
+    expect(opened.body.payload.type).toBe("call_history");
+  });
+
+  test("honours call_dial", async () => {
+    const MobileSession = await loadSession();
+    const phone = generateDeviceKeys();
+    const dials: string[] = [];
+    const session = new MobileSession(stored(phone, "Phone"), {
+      onShareUrl: () => {},
+      onClipboard: () => {},
+      onStatus: () => {},
+      onLog: () => {},
+      onCallDial: (dial) => {
+        dials.push(dial.number);
+      },
+    });
+    const desk = generateDeviceKeys();
+    session.setPeers([peer(desk, "Desk", "192.168.1.10")], lanTransport);
+    session.connectAll();
+    await flush();
+    const frame = encryptFrame(
+      {
+        v: 1,
+        id: "cd-req",
+        from: desk.deviceId,
+        ts: Date.now(),
+        payload: {
+          type: "call_dial" as const,
+          requestId: "cd-1",
+          number: "5550100",
+        },
+      },
+      desk,
+      peerKeys(phone),
+    );
+    await session.handleIncomingRaw(serializeFrame(frame), desk.deviceId);
+    expect(dials).toEqual(["5550100"]);
+  });
 });

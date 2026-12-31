@@ -46,7 +46,7 @@ export type MobileAppSettings = {
   photoBackupEnabled: boolean;
   /** Let the PC read and send SMS/MMS. Default false. */
   messagesEnabled: boolean;
-  /** Let the PC see call state, history, and dial out. Default false. */
+  /** Let the PC mirror call state, list recent calls, and dial out. Default false. */
   callsEnabled: boolean;
   /** Auto-push clipboard changes while foreground or Sync Keyboard IME. */
   autoClipboardSync: boolean;

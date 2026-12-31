@@ -91,7 +91,7 @@ export type DesktopSettings = {
   photoBackupDir: string;
   /** Show the Messages tab and request SMS threads. Default false. */
   showPhoneMessages: boolean;
-  /** Show the Calls tab, ringing toasts, and dial-out. Default false. */
+  /** Show the Calls tab, call toast, and recent-calls list. Default false. */
   showPhoneCalls: boolean;
 };
 

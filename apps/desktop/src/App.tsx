@@ -116,9 +116,10 @@ import {
   type InboxThread,
 } from "./services/messagesInbox";
 import {
-  callDisplayName,
-  mergeCallLog,
-  shouldToastRinging,
+  formatCallHistoryLine,
+  formatCallLabel,
+  replaceCallHistory,
+  upsertLiveCall,
 } from "./services/callsInbox";
 import { extractNotificationCode } from "./services/notificationOtp";
 import { enqueueOutbox, listOutbox, removeOutboxItem } from "./services/outbox";
@@ -451,17 +452,18 @@ export default function App() {
   const [messageComposeBody, setMessageComposeBody] = useState("");
   const messageThreadsRef = useRef<InboxThread[]>([]);
   messageThreadsRef.current = messageThreads;
-  const selectedMessageThreadRef = useRef<InboxThread | null>(null);
-  selectedMessageThreadRef.current = selectedMessageThread;
-  const [callRows, setCallRows] = useState<CallLogRef[]>([]);
+  const [callHistory, setCallHistory] = useState<CallLogRef[]>([]);
   const [callStatus, setCallStatus] = useState<CallStatusPayload | null>(null);
-  const [callState, setCallState] = useState<CallStatePayload | null>(null);
+  const [liveCall, setLiveCall] = useState<CallStatePayload | null>(null);
   const [callError, setCallError] = useState("");
   const [callBusy, setCallBusy] = useState(false);
   const [callDialNumber, setCallDialNumber] = useState("");
-  const callRowsRef = useRef<CallLogRef[]>([]);
-  callRowsRef.current = callRows;
-  const lastRingToastRef = useRef<CallStatePayload | null>(null);
+  const callHistoryRef = useRef<CallLogRef[]>([]);
+  callHistoryRef.current = callHistory;
+  const liveCallRef = useRef<CallStatePayload | null>(null);
+  liveCallRef.current = liveCall;
+  const selectedMessageThreadRef = useRef<InboxThread | null>(null);
+  selectedMessageThreadRef.current = selectedMessageThread;
   const photoBackupLedgerRef = useRef<PhotoBackupLedger>(
     loadPhotoBackupLedger(),
   );
@@ -957,54 +959,6 @@ export default function App() {
           return [...nextSms, ...chat].sort((a, b) => b.date - a.date);
         });
       },
-      onCallStatus: (status) => {
-        setCallStatus(status);
-      },
-      onCallLog: (list) => {
-        setCallBusy(false);
-        if (list.error) setCallError(list.error);
-        else if (list.denied) {
-          setCallError(
-            "Call log access is off on the phone. Grant call access in Android settings.",
-          );
-        } else setCallError("");
-        setCallRows((prev) => mergeCallLog(prev, list.calls));
-      },
-      onCallState: (state) => {
-        if (!settingsRef.current.showPhoneCalls) return;
-        setCallState(state);
-        if (!shouldToastRinging(lastRingToastRef.current, state)) return;
-        lastRingToastRef.current = state;
-        const who = callDisplayName(state);
-        toast(`Incoming call: ${who}`, "info");
-        void (async () => {
-          try {
-            let granted = await isPermissionGranted();
-            if (!granted) {
-              const perm = await requestPermission();
-              granted = perm === "granted";
-            }
-            if (granted) {
-              sendNotification({
-                title: "Incoming call",
-                body: who,
-              });
-            }
-          } catch {
-            /* notification optional */
-          }
-        })();
-      },
-      onCallDialResult: (result) => {
-        if (result.ok) {
-          log("call dialed");
-          toast("Calling on phone", "ok");
-        } else {
-          setCallError(result.error ?? "Call failed");
-          log(`call dial failed: ${result.error ?? "unknown"}`);
-          toast("Call failed", "err");
-        }
-      },
       onMessageSendResult: (result) => {
         if (result.ok) {
           setMessageDraft("");
@@ -1012,6 +966,60 @@ export default function App() {
         } else {
           setMessageError(result.error ?? "SMS send failed");
           log(`sms send failed: ${result.error ?? "unknown"}`);
+        }
+      },
+      onCallStatus: (status) => {
+        setCallStatus(status);
+      },
+      onCallHistory: (list) => {
+        if (!settingsRef.current.showPhoneCalls) return;
+        setCallBusy(false);
+        if (list.error) setCallError(list.error);
+        else if (list.denied) {
+          setCallError(
+            "Call log access is off on the phone. Incoming-call notice still works when phone state is granted.",
+          );
+        } else setCallError("");
+        setCallHistory(replaceCallHistory(list.calls));
+      },
+      onCallState: (state) => {
+        if (!settingsRef.current.showPhoneCalls) return;
+        const next = upsertLiveCall(liveCallRef.current, state);
+        setLiveCall(next);
+        if (state.state === "ringing" || state.state === "offhook") {
+          const label = formatCallLabel(state);
+          toast(label, "info");
+          void (async () => {
+            try {
+              let granted = await isPermissionGranted();
+              if (!granted) {
+                const perm = await requestPermission();
+                granted = perm === "granted";
+              }
+              if (granted) {
+                sendNotification({
+                  title: "Phone call",
+                  body: label,
+                });
+              }
+            } catch {
+              /* notification optional */
+            }
+          })();
+          log("phone call state");
+        } else {
+          log("phone call ended");
+        }
+      },
+      onCallDialResult: (result) => {
+        if (result.ok) {
+          toast("Dial started on phone", "ok");
+          log("call dial started");
+        } else {
+          const err = result.error ?? "Call dial failed";
+          setCallError(err);
+          toast(err, "err");
+          log("call dial failed");
         }
       },
       onFileTransfer: async (file) => {
@@ -1863,6 +1871,47 @@ export default function App() {
         }),
       );
       unsubs.push(
+        await listen<string>("isync-calls", () => {
+          if (!settingsRef.current.showPhoneCalls) {
+            log("isync calls ignored: show phone calls off");
+            return;
+          }
+          void sessionRef.current
+            ?.sendCallHistoryRequest({
+              requestId: `ch-${Date.now()}`,
+              offset: 0,
+              limit: 12,
+            })
+            .then(() => log("isync calls refresh"))
+            .catch((err) => log(`isync calls failed: ${String(err)}`));
+        }),
+      );
+      unsubs.push(
+        await listen<string>("isync-call", (e) => {
+          if (!settingsRef.current.showPhoneCalls) {
+            log("isync call ignored: show phone calls off");
+            return;
+          }
+          try {
+            const parsed = JSON.parse(e.payload || "{}") as { number?: string };
+            const number = (parsed.number || "").trim();
+            if (!number) {
+              log("isync call ignored: number required");
+              return;
+            }
+            void sessionRef.current
+              ?.sendCallDial({
+                requestId: `cd-${Date.now()}`,
+                number,
+              })
+              .then(() => log("isync call requested"))
+              .catch((err) => log(`isync call failed: ${String(err)}`));
+          } catch {
+            log("isync call ignored: bad JSON");
+          }
+        }),
+      );
+      unsubs.push(
         await listen<string>("isync-messages", (e) => {
           const raw = (e.payload || "").trim();
           if (!settingsRef.current.showPhoneMessages) {
@@ -1903,43 +1952,6 @@ export default function App() {
               .catch((err) => log(`isync sms failed: ${String(err)}`));
           } catch {
             log("isync messages ignored: bad JSON");
-          }
-        }),
-      );
-      unsubs.push(
-        await listen<string>("isync-calls", (e) => {
-          const raw = (e.payload || "").trim();
-          if (!settingsRef.current.showPhoneCalls) {
-            log("isync calls ignored: show phone calls off");
-            return;
-          }
-          if (!raw) {
-            void sessionRef.current
-              ?.sendCallLogRequest({
-                requestId: `cl-${Date.now()}`,
-                offset: 0,
-                limit: 12,
-              })
-              .then(() => log("isync calls refresh"))
-              .catch((err) => log(`isync calls failed: ${String(err)}`));
-            return;
-          }
-          try {
-            const parsed = JSON.parse(raw) as { number?: string };
-            const number = (parsed.number || "").trim();
-            if (!number) {
-              log("isync call ignored: number required");
-              return;
-            }
-            void sessionRef.current
-              ?.sendCallDial({
-                requestId: `cd-${Date.now()}`,
-                number,
-              })
-              .then(() => log(`isync call ${number}`))
-              .catch((err) => log(`isync call failed: ${String(err)}`));
-          } catch {
-            log("isync call ignored: bad JSON");
           }
         }),
       );
@@ -2244,10 +2256,10 @@ export default function App() {
           }))
         : [],
       calls: settings.showPhoneCalls
-        ? callRowsRef.current.map((row) => ({
+        ? callHistoryRef.current.map((row) => ({
             id: row.id,
             number: row.number,
-            name: row.name ?? null,
+            name: row.name,
             date: row.date,
             durationSec: row.durationSec,
             kind: row.kind,
@@ -2308,6 +2320,7 @@ export default function App() {
     settings.showPhoneMedia,
     settings.showPhoneMessages,
     settings.showPhoneCalls,
+    callHistory,
     notes,
     history,
     live,
@@ -3635,19 +3648,21 @@ export default function App() {
     }
     setCallBusy(true);
     try {
-      await session.sendCallLogRequest({
-        requestId: `cl-${Date.now()}`,
+      await session.sendCallHistoryRequest({
+        requestId: `ch-${Date.now()}`,
         offset: 0,
         limit: 12,
       });
     } catch (e) {
       setCallBusy(false);
-      log(`call log: ${String(e)}`);
+      log(`call history: ${String(e)}`);
       toast("Call list failed", "err");
     }
   }
 
-  async function dialPhoneFromPc(number: string): Promise<void> {
+  async function dialPhoneFromPc(): Promise<void> {
+    const number = callDialNumber.trim();
+    if (!number) return;
     if (!settings.showPhoneCalls) {
       toast("Phone calls are off", "err");
       return;
@@ -3656,19 +3671,15 @@ export default function App() {
       toast("Phone not connected", "err");
       return;
     }
-    const trimmed = number.trim();
-    if (!trimmed) {
-      toast("Enter a phone number", "err");
-      return;
-    }
     try {
       await session.sendCallDial({
         requestId: `cd-${Date.now()}`,
-        number: trimmed,
+        number,
       });
+      log("call dial requested");
     } catch (e) {
       log(`call dial: ${String(e)}`);
-      toast("Call failed", "err");
+      toast("Call dial failed", "err");
     }
   }
 
@@ -5807,21 +5818,23 @@ export default function App() {
             ) : (
               <>
                 <p className="muted small">
-                  Incoming calls notify this PC. Dial-out starts the call on the
-                  phone. Answer and decline stay on the phone — involvex Sync
-                  does not take the default-dialer role. No call audio is sent.
+                  Incoming and active calls are mirrored as a notice. Dial-out
+                  uses the phone. Answer and decline stay on the phone — this
+                  app is not the default dialer. No call audio is sent.
                 </p>
                 {callStatus?.denied ? (
                   <p className="hint">
-                    Call log or phone-state permission is missing on the phone.
+                    Call log permission is missing on the phone. History is
+                    hidden; ringing notice still works if phone state is
+                    granted.
                   </p>
                 ) : null}
                 {callError ? <p className="hint">{callError}</p> : null}
-                {callState?.phase === "ringing" ? (
-                  <p className="hint">Ringing: {callDisplayName(callState)}</p>
-                ) : null}
                 {!live && !relayEnabled ? (
                   <p className="hint">{offlineHint}</p>
+                ) : null}
+                {liveCall && liveCall.state !== "idle" ? (
+                  <p className="hint">{formatCallLabel(liveCall)}</p>
                 ) : null}
                 <div className="row">
                   <button
@@ -5833,24 +5846,19 @@ export default function App() {
                   </button>
                 </div>
                 <div className="stack">
-                  {callRows.map((row) => (
+                  {callHistory.map((row) => (
                     <button
                       key={row.id}
                       type="button"
                       className="ghost"
-                      onClick={() => {
-                        if (row.number) {
-                          setCallDialNumber(row.number);
-                          void dialPhoneFromPc(row.number);
-                        }
-                      }}
+                      onClick={() => setCallDialNumber(row.number)}
                     >
-                      {callDisplayName(row)} · {row.kind} · {row.number || "—"}
+                      {formatCallHistoryLine(row)}
                     </button>
                   ))}
                 </div>
                 <hr className="divider" />
-                <h3>Dial</h3>
+                <h3>Dial on phone</h3>
                 <input
                   value={callDialNumber}
                   onChange={(e) => setCallDialNumber(e.target.value)}
@@ -5859,9 +5867,9 @@ export default function App() {
                 <button
                   type="button"
                   disabled={!callDialNumber.trim() || (!live && !relayEnabled)}
-                  onClick={() => void dialPhoneFromPc(callDialNumber)}
+                  onClick={() => void dialPhoneFromPc()}
                 >
-                  Call on phone
+                  Call
                 </button>
               </>
             )}
@@ -7201,15 +7209,14 @@ export default function App() {
                 <ToggleSwitch
                   checked={settings.showPhoneCalls}
                   label="Show phone calls"
-                  description="Incoming-call toasts, recent calls, and dial-out. Needs Share calls on the phone. Answer/decline stay on the phone."
+                  description="Mirror ringing/active calls, list recent calls, and dial from this PC. Needs Share calls on the phone. No audio, no answer/decline."
                   onChange={(val) => {
                     const next = saveSettings({ showPhoneCalls: val });
                     setSettings(next);
                     if (!next.showPhoneCalls) {
-                      setCallRows([]);
-                      setCallState(null);
-                      setCallStatus(null);
-                      lastRingToastRef.current = null;
+                      setCallHistory([]);
+                      setLiveCall(null);
+                      setCallError("");
                     }
                     log(
                       next.showPhoneCalls

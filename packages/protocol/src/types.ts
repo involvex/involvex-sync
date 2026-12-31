@@ -68,10 +68,10 @@ export type MessageType =
   | "message_send"
   | "message_send_result"
   | "message_mms_fetch"
-  | "call_state"
   | "call_status"
-  | "call_log_request"
-  | "call_log"
+  | "call_state"
+  | "call_history_request"
+  | "call_history"
   | "call_dial"
   | "call_dial_result";
 
@@ -1641,78 +1641,77 @@ export function sanitizeMessageSendResult(input: {
   };
 }
 
-/** Calls per `call_log` page. Keeps the frame under the relay queue cap. */
-export const MAX_CALL_LOG_PAGE = 12;
+/** Calls per `call_history` page. Keeps the frame under the relay queue cap. */
+export const MAX_CALL_HISTORY_PAGE = 12;
 
 export const MAX_CALL_ID_CHARS = 24;
+export const MAX_CALL_NAME_CHARS = 64;
 export const MAX_CALL_NUMBER_CHARS = 32;
-export const MAX_CALL_NAME_CHARS = 80;
 export const MAX_CALL_REQUEST_ID_CHARS = 32;
 export const MAX_CALL_ERROR_CHARS = 160;
 
-/** Receivers drop `call_state` samples older than this. */
+/** Drop queued/stale `call_state` older than this on receive. */
 export const CALL_STATE_MAX_AGE_MS = 120_000;
+
+export const CALL_LIVE_STATES = ["idle", "ringing", "offhook"] as const;
+export type CallLiveState = (typeof CALL_LIVE_STATES)[number];
 
 export const CALL_DIRECTIONS = ["in", "out"] as const;
 export type CallDirection = (typeof CALL_DIRECTIONS)[number];
 
-export const CALL_PHASES = ["ringing", "offhook", "idle"] as const;
-export type CallPhase = (typeof CALL_PHASES)[number];
-
 export const CALL_LOG_KINDS = [
-  "in",
-  "out",
+  "incoming",
+  "outgoing",
   "missed",
   "rejected",
   "blocked",
   "voicemail",
-  "other",
 ] as const;
 export type CallLogKind = (typeof CALL_LOG_KINDS)[number];
-
-/**
- * Phone → PC live call phase. Text-sized and relay-safe.
- * `number` may be empty when the OS withholds it.
- */
-export type CallStatePayload = {
-  type: "call_state";
-  number: string;
-  name?: string;
-  direction: CallDirection;
-  phase: CallPhase;
-  ts: number;
-};
-
-/** Phone → PC opt-in snapshot. */
-export type CallStatusPayload = {
-  type: "call_status";
-  enabled: boolean;
-  /** READ_CALL_LOG or READ_PHONE_STATE missing. History is hidden. */
-  denied: boolean;
-  canCall: boolean;
-  ts: number;
-};
-
-/** PC → phone. */
-export type CallLogRequestPayload = {
-  type: "call_log_request";
-  requestId: string;
-  offset?: number;
-  limit?: number;
-};
 
 export type CallLogRef = {
   id: string;
   number: string;
-  name?: string;
+  name: string;
   date: number;
   durationSec: number;
   kind: CallLogKind;
 };
 
+/** Phone → PC opt-in snapshot. Text-sized, relay-safe. */
+export type CallStatusPayload = {
+  type: "call_status";
+  enabled: boolean;
+  /** READ_CALL_LOG missing. History stays empty; ringing mirror still works. */
+  denied: boolean;
+  canDial: boolean;
+  ts: number;
+};
+
+/**
+ * Phone → PC live call. LAN-first; text may fall back to the relay.
+ * No audio. Receivers drop samples older than {@link CALL_STATE_MAX_AGE_MS}.
+ */
+export type CallStatePayload = {
+  type: "call_state";
+  state: CallLiveState;
+  direction: CallDirection;
+  number: string;
+  name: string;
+  ts: number;
+};
+
+/** PC → phone. */
+export type CallHistoryRequestPayload = {
+  type: "call_history_request";
+  requestId: string;
+  offset?: number;
+  limit?: number;
+};
+
 /** Phone → PC. One page of CallLog rows. */
-export type CallLogPayload = {
-  type: "call_log";
+export type CallHistoryPayload = {
+  type: "call_history";
   requestId: string;
   calls: CallLogRef[];
   total: number;
@@ -1720,7 +1719,7 @@ export type CallLogPayload = {
   error?: string;
 };
 
-/** PC → phone. Starts a phone call. Number must be dialable. */
+/** PC → phone. Starts a cellular call via `ACTION_CALL`. */
 export type CallDialPayload = {
   type: "call_dial";
   requestId: string;
@@ -1735,17 +1734,17 @@ export type CallDialResultPayload = {
   error?: string;
 };
 
+export function isCallLiveState(value: unknown): value is CallLiveState {
+  return (
+    typeof value === "string" &&
+    (CALL_LIVE_STATES as readonly string[]).includes(value)
+  );
+}
+
 export function isCallDirection(value: unknown): value is CallDirection {
   return (
     typeof value === "string" &&
     (CALL_DIRECTIONS as readonly string[]).includes(value)
-  );
-}
-
-export function isCallPhase(value: unknown): value is CallPhase {
-  return (
-    typeof value === "string" &&
-    (CALL_PHASES as readonly string[]).includes(value)
   );
 }
 
@@ -1768,103 +1767,30 @@ export function sanitizeCallId(value: unknown): string {
 }
 
 /**
- * Dialable phone numbers only: digits, optional leading `+`, and
- * spaces / `()` / `.` / `-`. URLs, paths, and MMI (`*`, `#`) are rejected.
+ * Dialable phone numbers only. URLs, sender ids, and command strings are
+ * rejected. Empty is allowed on live `call_state` when the caller withheld
+ * the number.
  */
 export function sanitizeCallNumber(value: unknown): string {
   const raw = clipCallField(value, MAX_CALL_NUMBER_CHARS);
   if (!raw) return "";
-  if (/[:/\\?#;*]/.test(raw)) return "";
-  if (!/^\+?[0-9][0-9\s().-]{0,30}$/.test(raw)) return "";
+  if (/[:/\\?#]/.test(raw)) return "";
+  const compact = raw.replace(/[\s().-]/g, "");
+  if (!/^\+?[0-9]{3,20}$/.test(compact)) return "";
   return raw;
 }
 
-/** Compact form must be `+` optional plus 3–20 digits. */
 export function isDialableCallNumber(value: unknown): boolean {
-  const number = sanitizeCallNumber(value);
-  if (!number) return false;
-  const compact = number.replace(/[\s().-]/g, "");
-  return /^\+?[0-9]{3,20}$/.test(compact);
+  return sanitizeCallNumber(value).length > 0;
 }
 
-export function isFreshCallState(ts: number, now = Date.now()): boolean {
-  if (typeof ts !== "number" || !Number.isFinite(ts)) return false;
+export function isFreshCallState(
+  ts: number,
+  now: number = Date.now(),
+): boolean {
+  if (!Number.isFinite(ts)) return false;
   const age = now - ts;
   return age <= CALL_STATE_MAX_AGE_MS && age >= -60_000;
-}
-
-export function sanitizeCallState(input: {
-  number?: unknown;
-  name?: unknown;
-  direction?: unknown;
-  phase?: unknown;
-  ts?: unknown;
-}): CallStatePayload | null {
-  if (typeof input.ts !== "number" || !Number.isFinite(input.ts)) return null;
-  if (!isCallDirection(input.direction) || !isCallPhase(input.phase)) {
-    return null;
-  }
-  const number = sanitizeCallNumber(input.number);
-  const name = clipCallField(input.name, MAX_CALL_NAME_CHARS);
-  return {
-    type: "call_state",
-    number,
-    ...(name ? { name } : {}),
-    direction: input.direction,
-    phase: input.phase,
-    ts: input.ts,
-  };
-}
-
-export function sanitizeCallStatus(input: {
-  enabled?: unknown;
-  denied?: unknown;
-  canCall?: unknown;
-  ts?: unknown;
-}): CallStatusPayload | null {
-  if (typeof input.ts !== "number" || !Number.isFinite(input.ts)) return null;
-  if (typeof input.enabled !== "boolean") return null;
-  return {
-    type: "call_status",
-    enabled: input.enabled,
-    denied: input.denied === true,
-    canCall: input.canCall === true,
-    ts: input.ts,
-  };
-}
-
-function sanitizeCallPage(
-  offset: unknown,
-  limit: unknown,
-): { offset: number; limit: number } {
-  const cleanOffset =
-    typeof offset === "number" && Number.isFinite(offset)
-      ? Math.max(0, Math.floor(offset))
-      : 0;
-  const limitRaw =
-    typeof limit === "number" && Number.isFinite(limit)
-      ? Math.floor(limit)
-      : MAX_CALL_LOG_PAGE;
-  return {
-    offset: cleanOffset,
-    limit: Math.min(MAX_CALL_LOG_PAGE, Math.max(1, limitRaw)),
-  };
-}
-
-export function sanitizeCallLogRequest(input: {
-  requestId?: unknown;
-  offset?: unknown;
-  limit?: unknown;
-}): CallLogRequestPayload | null {
-  const requestId = clipCallField(input.requestId, MAX_CALL_REQUEST_ID_CHARS);
-  if (!requestId) return null;
-  const page = sanitizeCallPage(input.offset, input.limit);
-  return {
-    type: "call_log_request",
-    requestId,
-    offset: page.offset,
-    limit: page.limit,
-  };
 }
 
 export function sanitizeCallLogRef(input: unknown): CallLogRef | null {
@@ -1879,7 +1805,6 @@ export function sanitizeCallLogRef(input: unknown): CallLogRef | null {
   };
   const id = sanitizeCallId(raw.id);
   if (!id) return null;
-  const number = sanitizeCallNumber(raw.number);
   const date =
     typeof raw.date === "number" && Number.isFinite(raw.date)
       ? Math.max(0, Math.floor(raw.date))
@@ -1888,24 +1813,97 @@ export function sanitizeCallLogRef(input: unknown): CallLogRef | null {
     typeof raw.durationSec === "number" && Number.isFinite(raw.durationSec)
       ? Math.max(0, Math.floor(raw.durationSec))
       : 0;
-  const name = clipCallField(raw.name, MAX_CALL_NAME_CHARS);
   return {
     id,
-    number,
-    ...(name ? { name } : {}),
+    number: sanitizeCallNumber(raw.number),
+    name: clipCallField(raw.name, MAX_CALL_NAME_CHARS),
     date,
     durationSec,
-    kind: isCallLogKind(raw.kind) ? raw.kind : "other",
+    kind: isCallLogKind(raw.kind) ? raw.kind : "incoming",
   };
 }
 
-export function sanitizeCallLog(input: {
+function sanitizeCallPage(
+  offset: unknown,
+  limit: unknown,
+): { offset: number; limit: number } {
+  const cleanOffset =
+    typeof offset === "number" && Number.isFinite(offset)
+      ? Math.max(0, Math.floor(offset))
+      : 0;
+  const limitRaw =
+    typeof limit === "number" && Number.isFinite(limit)
+      ? Math.floor(limit)
+      : MAX_CALL_HISTORY_PAGE;
+  return {
+    offset: cleanOffset,
+    limit: Math.min(MAX_CALL_HISTORY_PAGE, Math.max(1, limitRaw)),
+  };
+}
+
+export function sanitizeCallStatus(input: {
+  enabled?: unknown;
+  denied?: unknown;
+  canDial?: unknown;
+  ts?: unknown;
+}): CallStatusPayload | null {
+  if (typeof input.ts !== "number" || !Number.isFinite(input.ts)) return null;
+  if (typeof input.enabled !== "boolean") return null;
+  return {
+    type: "call_status",
+    enabled: input.enabled,
+    denied: input.denied === true,
+    canDial: input.canDial === true,
+    ts: input.ts,
+  };
+}
+
+export function sanitizeCallState(input: {
+  state?: unknown;
+  direction?: unknown;
+  number?: unknown;
+  name?: unknown;
+  ts?: unknown;
+}): CallStatePayload | null {
+  if (typeof input.ts !== "number" || !Number.isFinite(input.ts)) return null;
+  if (!isCallLiveState(input.state)) return null;
+  if (!isCallDirection(input.direction)) return null;
+  const numberRaw = clipCallField(input.number, MAX_CALL_NUMBER_CHARS);
+  const number = numberRaw ? sanitizeCallNumber(numberRaw) : "";
+  if (numberRaw && !number) return null;
+  return {
+    type: "call_state",
+    state: input.state,
+    direction: input.direction,
+    number,
+    name: clipCallField(input.name, MAX_CALL_NAME_CHARS),
+    ts: input.ts,
+  };
+}
+
+export function sanitizeCallHistoryRequest(input: {
+  requestId?: unknown;
+  offset?: unknown;
+  limit?: unknown;
+}): CallHistoryRequestPayload | null {
+  const requestId = clipCallField(input.requestId, MAX_CALL_REQUEST_ID_CHARS);
+  if (!requestId) return null;
+  const page = sanitizeCallPage(input.offset, input.limit);
+  return {
+    type: "call_history_request",
+    requestId,
+    offset: page.offset,
+    limit: page.limit,
+  };
+}
+
+export function sanitizeCallHistory(input: {
   requestId?: unknown;
   calls?: unknown;
   total?: unknown;
   denied?: unknown;
   error?: unknown;
-}): CallLogPayload | null {
+}): CallHistoryPayload | null {
   const requestId = clipCallField(input.requestId, MAX_CALL_REQUEST_ID_CHARS);
   if (!requestId) return null;
   const calls: CallLogRef[] = [];
@@ -1914,7 +1912,7 @@ export function sanitizeCallLog(input: {
       const call = sanitizeCallLogRef(row);
       if (!call) continue;
       calls.push(call);
-      if (calls.length >= MAX_CALL_LOG_PAGE) break;
+      if (calls.length >= MAX_CALL_HISTORY_PAGE) break;
     }
   }
   const total =
@@ -1923,7 +1921,7 @@ export function sanitizeCallLog(input: {
       : calls.length;
   const error = clipCallField(input.error, MAX_CALL_ERROR_CHARS);
   return {
-    type: "call_log",
+    type: "call_history",
     requestId,
     calls,
     total,
@@ -1938,7 +1936,7 @@ export function sanitizeCallDial(input: {
 }): CallDialPayload | null {
   const requestId = clipCallField(input.requestId, MAX_CALL_REQUEST_ID_CHARS);
   const number = sanitizeCallNumber(input.number);
-  if (!requestId || !number || !isDialableCallNumber(number)) return null;
+  if (!requestId || !number) return null;
   return { type: "call_dial", requestId, number };
 }
 
@@ -2010,10 +2008,10 @@ export type MessagePayload =
   | MessageSendPayload
   | MessageSendResultPayload
   | MessageMmsFetchPayload
-  | CallStatePayload
   | CallStatusPayload
-  | CallLogRequestPayload
-  | CallLogPayload
+  | CallStatePayload
+  | CallHistoryRequestPayload
+  | CallHistoryPayload
   | CallDialPayload
   | CallDialResultPayload;
 

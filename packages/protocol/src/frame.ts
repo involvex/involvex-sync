@@ -19,9 +19,9 @@ import type {
   NotificationActionRef,
   PhotoFetchKind,
   PhotoListPayload,
+  CallHistoryPayload,
   MessageIncomingPayload,
   MessageThreadPayload,
-  CallLogPayload,
   RemoteShell,
   SecretKind,
   WireFrame,
@@ -62,12 +62,12 @@ import {
   sanitizeMessageThread,
   sanitizeMessageThreadRequest,
   sanitizeMessageMmsFetch,
-  sanitizeCallState,
-  sanitizeCallStatus,
-  sanitizeCallLogRequest,
-  sanitizeCallLog,
   sanitizeCallDial,
   sanitizeCallDialResult,
+  sanitizeCallHistory,
+  sanitizeCallHistoryRequest,
+  sanitizeCallState,
+  sanitizeCallStatus,
 } from "./types";
 import { normalizeRelativePath } from "./relativePath";
 import {
@@ -1031,28 +1031,12 @@ export function messageMmsFetchBody(
   return createMessageBody(from, clean, to);
 }
 
-export function callStateBody(
-  from: string,
-  state: {
-    number?: unknown;
-    name?: unknown;
-    direction?: unknown;
-    phase?: unknown;
-    ts?: unknown;
-  },
-  to?: string,
-): MessageBody | null {
-  const clean = sanitizeCallState(state);
-  if (!clean) return null;
-  return createMessageBody(from, clean, to);
-}
-
 export function callStatusBody(
   from: string,
   status: {
     enabled?: unknown;
     denied?: unknown;
-    canCall?: unknown;
+    canDial?: unknown;
     ts?: unknown;
   },
   to?: string,
@@ -1062,28 +1046,44 @@ export function callStatusBody(
   return createMessageBody(from, clean, to);
 }
 
-export function callLogRequestBody(
+export function callStateBody(
   from: string,
-  request: { requestId: string; offset?: number; limit?: number },
+  state: {
+    state?: unknown;
+    direction?: unknown;
+    number?: unknown;
+    name?: unknown;
+    ts: number;
+  },
   to?: string,
 ): MessageBody | null {
-  const clean = sanitizeCallLogRequest(request);
+  const clean = sanitizeCallState(state);
   if (!clean) return null;
   return createMessageBody(from, clean, to);
 }
 
-export function callLogBody(
+export function callHistoryRequestBody(
+  from: string,
+  request: { requestId: string; offset?: number; limit?: number },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeCallHistoryRequest(request);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function callHistoryBody(
   from: string,
   list: {
     requestId: string;
-    calls?: CallLogPayload["calls"];
+    calls?: CallHistoryPayload["calls"];
     total?: number;
     denied?: boolean;
     error?: string;
   },
   to?: string,
 ): MessageBody | null {
-  const clean = sanitizeCallLog(list);
+  const clean = sanitizeCallHistory(list);
   if (!clean) return null;
   return createMessageBody(from, clean, to);
 }

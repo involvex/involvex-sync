@@ -23,7 +23,7 @@ import {
   type MessageStatusPayload,
   type MessageThreadPayload,
   type CallDialResultPayload,
-  type CallLogPayload,
+  type CallHistoryPayload,
   type CallStatePayload,
   type CallStatusPayload,
   type FileTransferPurpose,
@@ -80,17 +80,17 @@ import {
   messageMmsFetchBody,
   messageSendBody,
   messageThreadRequestBody,
+  callDialBody,
+  callHistoryRequestBody,
+  sanitizeCallDialResult,
+  sanitizeCallHistory,
+  sanitizeCallState,
+  sanitizeCallStatus,
+  isFreshCallState,
   sanitizeMessageIncoming,
   sanitizeMessageSendResult,
   sanitizeMessageStatus,
   sanitizeMessageThread,
-  callDialBody,
-  callLogRequestBody,
-  isFreshCallState,
-  sanitizeCallDialResult,
-  sanitizeCallLog,
-  sanitizeCallState,
-  sanitizeCallStatus,
   fromBase64,
   hashBytes,
   keyboardKeyBody,
@@ -213,12 +213,15 @@ export type SessionHandlers = {
     result: MessageSendResultPayload,
     from: string,
   ) => void | Promise<void>;
-  onCallState?: (state: CallStatePayload, from: string) => void | Promise<void>;
   onCallStatus?: (
     status: CallStatusPayload,
     from: string,
   ) => void | Promise<void>;
-  onCallLog?: (list: CallLogPayload, from: string) => void | Promise<void>;
+  onCallState?: (state: CallStatePayload, from: string) => void | Promise<void>;
+  onCallHistory?: (
+    list: CallHistoryPayload,
+    from: string,
+  ) => void | Promise<void>;
   onCallDialResult?: (
     result: CallDialResultPayload,
     from: string,
@@ -1381,13 +1384,13 @@ export class SyncSession {
         await this.handlers.onCallStatus?.(clean, body.from);
         break;
       }
-      case "call_log": {
-        const clean = sanitizeCallLog(payload);
+      case "call_history": {
+        const clean = sanitizeCallHistory(payload);
         if (!clean) {
-          this.handlers.onLog("drop: invalid call_log");
+          this.handlers.onLog("drop: invalid call_history");
           break;
         }
-        await this.handlers.onCallLog?.(clean, body.from);
+        await this.handlers.onCallHistory?.(clean, body.from);
         break;
       }
       case "call_dial_result": {
@@ -1399,7 +1402,7 @@ export class SyncSession {
         await this.handlers.onCallDialResult?.(clean, body.from);
         break;
       }
-      case "call_log_request":
+      case "call_history_request":
       case "call_dial":
         this.handlers.onLog(`drop: ${payload.type} is phone-only`);
         break;
@@ -1940,6 +1943,32 @@ export class SyncSession {
     await this.sendEncryptedTo(targetId, peer, body);
   }
 
+  async sendCallHistoryRequest(
+    request: { requestId: string; offset?: number; limit?: number },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = callHistoryRequestBody(this.local.deviceId, request, targetId);
+    if (!body) throw new Error("invalid call history request");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  async sendCallDial(
+    dial: { requestId: string; number: string },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = callDialBody(this.local.deviceId, dial, targetId);
+    if (!body) throw new Error("invalid call dial");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
   async sendPhoneMessage(
     send: {
       requestId: string;
@@ -1955,32 +1984,6 @@ export class SyncSession {
     if (!peer) throw new Error("unknown peer");
     const body = messageSendBody(this.local.deviceId, send, targetId);
     if (!body) throw new Error("invalid message send");
-    await this.sendEncryptedTo(targetId, peer, body);
-  }
-
-  async sendCallLogRequest(
-    request: { requestId: string; offset?: number; limit?: number },
-    toDeviceId?: string,
-  ): Promise<void> {
-    const targetId = toDeviceId ?? this.peer?.deviceId;
-    if (!targetId) throw new Error("no peer paired");
-    const peer = this.peerMap.get(targetId);
-    if (!peer) throw new Error("unknown peer");
-    const body = callLogRequestBody(this.local.deviceId, request, targetId);
-    if (!body) throw new Error("invalid call log request");
-    await this.sendEncryptedTo(targetId, peer, body);
-  }
-
-  async sendCallDial(
-    dial: { requestId: string; number: string },
-    toDeviceId?: string,
-  ): Promise<void> {
-    const targetId = toDeviceId ?? this.peer?.deviceId;
-    if (!targetId) throw new Error("no peer paired");
-    const peer = this.peerMap.get(targetId);
-    if (!peer) throw new Error("unknown peer");
-    const body = callDialBody(this.local.deviceId, dial, targetId);
-    if (!body) throw new Error("invalid call dial");
     await this.sendEncryptedTo(targetId, peer, body);
   }
 

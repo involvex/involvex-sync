@@ -52,7 +52,7 @@ import {
   messageStatusBody,
   messageThreadBody,
   callDialResultBody,
-  callLogBody,
+  callHistoryBody,
   callStateBody,
   callStatusBody,
   sanitizeMessageListRequest,
@@ -60,7 +60,7 @@ import {
   sanitizeMessageSend,
   sanitizeMessageThreadRequest,
   sanitizeCallDial,
-  sanitizeCallLogRequest,
+  sanitizeCallHistoryRequest,
   sanitizeMediaState,
   sanitizePhoneQuickState,
   sanitizePhotoFetch,
@@ -73,7 +73,7 @@ import {
   type MessageSendPayload,
   type MessageThreadRequestPayload,
   type CallDialPayload,
-  type CallLogRequestPayload,
+  type CallHistoryRequestPayload,
   type MediaControlAction,
   type MediaStateFields,
   type PhoneControlAction,
@@ -238,8 +238,8 @@ export type SessionHandlers = {
     fetch: MessageMmsFetchPayload,
     from: string,
   ) => void | Promise<void>;
-  onCallLogRequest?: (
-    request: CallLogRequestPayload,
+  onCallHistoryRequest?: (
+    request: CallHistoryRequestPayload,
     from: string,
   ) => void | Promise<void>;
   onCallDial?: (dial: CallDialPayload, from: string) => void | Promise<void>;
@@ -1379,13 +1379,13 @@ export class MobileSession {
       case "message_send_result":
         this.handlers.onLog(`recv ${payload.type}`);
         break;
-      case "call_log_request": {
-        const clean = sanitizeCallLogRequest(payload);
+      case "call_history_request": {
+        const clean = sanitizeCallHistoryRequest(payload);
         if (!clean) {
-          this.handlers.onLog("drop: invalid call_log_request");
+          this.handlers.onLog("drop: invalid call_history_request");
           break;
         }
-        await this.handlers.onCallLogRequest?.(clean, body.from);
+        await this.handlers.onCallHistoryRequest?.(clean, body.from);
         break;
       }
       case "call_dial": {
@@ -1397,9 +1397,9 @@ export class MobileSession {
         await this.handlers.onCallDial?.(clean, body.from);
         break;
       }
-      case "call_state":
       case "call_status":
-      case "call_log":
+      case "call_state":
+      case "call_history":
       case "call_dial_result":
         this.handlers.onLog(`recv ${payload.type}`);
         break;
@@ -2125,16 +2125,16 @@ export class MobileSession {
     this.sendFrameTo(targetId, body);
   }
 
-  sendCallLog(
-    list: Parameters<typeof callLogBody>[1],
+  sendCallHistory(
+    list: Parameters<typeof callHistoryBody>[1],
     toDeviceId?: string,
   ): void {
     const targetId = toDeviceId ?? this.peer?.deviceId;
     if (!targetId) throw new Error("not connected");
-    const body = callLogBody(this.local.deviceId, list, targetId);
-    if (!body) throw new Error("invalid call log");
+    const body = callHistoryBody(this.local.deviceId, list, targetId);
+    if (!body) throw new Error("invalid call history");
     if (!this.sendFrameTo(targetId, body)) {
-      throw new Error("call log peer offline");
+      throw new Error("call history peer offline");
     }
   }
 
@@ -2149,30 +2149,30 @@ export class MobileSession {
     this.sendFrameTo(targetId, body);
   }
 
-  sendCallState(state: {
-    number: string;
-    name?: string;
-    direction: "in" | "out";
-    phase: "ringing" | "offhook" | "idle";
-    ts?: number;
-  }): void {
-    const body = callStateBody(this.local.deviceId, {
-      ...state,
-      ts: state.ts ?? Date.now(),
-    });
-    if (!body) return;
-    this.broadcastFrame(body);
-  }
-
   sendCallStatus(status: {
     enabled: boolean;
     denied: boolean;
-    canCall: boolean;
+    canDial: boolean;
     ts?: number;
   }): void {
     const body = callStatusBody(this.local.deviceId, {
       ...status,
       ts: status.ts ?? Date.now(),
+    });
+    if (!body) return;
+    this.broadcastFrame(body);
+  }
+
+  sendCallState(state: {
+    state: "idle" | "ringing" | "offhook";
+    direction: "in" | "out";
+    number: string;
+    name: string;
+    ts?: number;
+  }): void {
+    const body = callStateBody(this.local.deviceId, {
+      ...state,
+      ts: state.ts ?? Date.now(),
     });
     if (!body) return;
     this.broadcastFrame(body);

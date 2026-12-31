@@ -1,62 +1,65 @@
 import { describe, expect, test } from "bun:test";
 import {
-  callDisplayName,
-  mergeCallLog,
-  shouldToastRinging,
+  formatCallHistoryLine,
+  formatCallLabel,
+  replaceCallHistory,
+  upsertLiveCall,
 } from "./callsInbox";
 
-describe("calls inbox helpers", () => {
-  test("display name prefers cached contact name", () => {
-    expect(callDisplayName({ number: "5550100", name: "Ada" })).toBe("Ada");
-    expect(callDisplayName({ number: "" })).toBe("Unknown");
-  });
-
-  test("ringing toast fires once per number burst", () => {
-    const first = {
-      type: "call_state" as const,
+describe("calls inbox", () => {
+  test("live call prefers the newer timestamp", () => {
+    const first = upsertLiveCall(null, {
+      type: "call_state",
+      state: "ringing",
+      direction: "in",
       number: "5550100",
-      direction: "in" as const,
-      phase: "ringing" as const,
-      ts: 1_000,
-    };
-    expect(shouldToastRinging(null, first)).toBe(true);
-    expect(shouldToastRinging(first, { ...first, ts: 2_000 })).toBe(false);
-    expect(
-      shouldToastRinging(first, { ...first, phase: "idle", ts: 3_000 }),
-    ).toBe(false);
-    expect(
-      shouldToastRinging(first, { ...first, number: "5550199", ts: 2_000 }),
-    ).toBe(true);
+      name: "Ada",
+      ts: 10,
+    });
+    const stale = upsertLiveCall(first, {
+      type: "call_state",
+      state: "idle",
+      direction: "in",
+      number: "5550100",
+      name: "Ada",
+      ts: 9,
+    });
+    expect(stale.state).toBe("ringing");
+    const next = upsertLiveCall(first, {
+      type: "call_state",
+      state: "offhook",
+      direction: "in",
+      number: "5550100",
+      name: "Ada",
+      ts: 11,
+    });
+    expect(next.state).toBe("offhook");
   });
 
-  test("merge keeps newest unique ids and caps the list", () => {
-    const merged = mergeCallLog(
-      [
-        {
-          id: "1",
-          number: "1",
-          date: 1,
-          durationSec: 0,
-          kind: "in",
-        },
-      ],
-      [
-        {
-          id: "2",
-          number: "2",
-          date: 5,
-          durationSec: 3,
-          kind: "missed",
-        },
-        {
-          id: "1",
-          number: "1",
-          date: 1,
-          durationSec: 0,
-          kind: "in",
-        },
-      ],
-    );
-    expect(merged.map((row) => row.id)).toEqual(["2", "1"]);
+  test("history replace and labels stay local", () => {
+    const rows = replaceCallHistory([
+      {
+        id: "4",
+        number: "5550100",
+        name: "Ada",
+        date: 1,
+        durationSec: 3,
+        kind: "missed",
+      },
+    ]);
+    expect(rows).toHaveLength(1);
+    const first = rows[0];
+    if (!first) throw new Error("expected history row");
+    expect(formatCallHistoryLine(first)).toBe("missed · Ada");
+    expect(
+      formatCallLabel({
+        type: "call_state",
+        state: "ringing",
+        direction: "in",
+        number: "5550100",
+        name: "Ada",
+        ts: 1,
+      }),
+    ).toBe("Incoming call · Ada");
   });
 });
