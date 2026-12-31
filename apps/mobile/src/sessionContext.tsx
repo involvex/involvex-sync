@@ -1773,28 +1773,36 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     let lastKey = "";
     const pushStatus = async () => {
-      const perm = await getCallPermissionState();
-      if (cancelled || !session.isOpen) return;
-      session.sendCallStatus({
-        enabled: appSettings.callsEnabled,
-        denied: !appSettings.callsEnabled || perm.denied,
-        canDial: appSettings.callsEnabled && perm.dialGranted,
-      });
+      try {
+        const perm = await getCallPermissionState();
+        if (cancelled || !session.isOpen) return;
+        session.sendCallStatus({
+          enabled: appSettings.callsEnabled,
+          denied: !appSettings.callsEnabled || perm.denied,
+          canDial: appSettings.callsEnabled && perm.dialGranted,
+        });
+      } catch {
+        /* native module may be missing until the next rebuild */
+      }
     };
     const pollState = async () => {
       if (!appSettings.callsEnabled || cancelled || !session.isOpen) return;
-      const live = await currentPhoneCallState();
-      if (!live || cancelled || !session.isOpen) return;
-      const key = `${live.state}|${live.direction}|${live.ts}`;
-      if (key === lastKey) return;
-      lastKey = key;
-      session.sendCallState({
-        state: live.state,
-        direction: live.direction,
-        number: live.number,
-        name: live.name,
-        ts: live.ts,
-      });
+      try {
+        const live = await currentPhoneCallState();
+        if (!live || cancelled || !session.isOpen) return;
+        const key = `${live.state}|${live.direction}|${live.ts}`;
+        if (key === lastKey) return;
+        lastKey = key;
+        session.sendCallState({
+          state: live.state,
+          direction: live.direction,
+          number: live.number,
+          name: live.name,
+          ts: live.ts,
+        });
+      } catch {
+        /* native module may be missing until the next rebuild */
+      }
     };
     if (appSettings.callsEnabled) {
       void startCallWatch();

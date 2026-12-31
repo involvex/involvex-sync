@@ -972,6 +972,7 @@ export default function App() {
         setCallStatus(status);
       },
       onCallHistory: (list) => {
+        if (!settingsRef.current.showPhoneCalls) return;
         setCallBusy(false);
         if (list.error) setCallError(list.error);
         else if (list.denied) {
@@ -2319,6 +2320,7 @@ export default function App() {
     settings.showPhoneMedia,
     settings.showPhoneMessages,
     settings.showPhoneCalls,
+    callHistory,
     notes,
     history,
     live,
