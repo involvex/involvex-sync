@@ -23,3 +23,7 @@ workers/relay/.wrangler/
 .phases/
 *.key
 apps/desktop/src-tauri/*.key.pub
+*.jks
+*.keystore
+keystore.properties
+apps/mobile/credentials.json

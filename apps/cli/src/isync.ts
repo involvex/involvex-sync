@@ -9,8 +9,9 @@
 import { parseAllowedUrl } from "@involvex/protocol";
 import { TOP_LEVEL_COMMANDS } from "./commandTree";
 import { completionScript, parseCompletionShell } from "./completions";
+import { resolveControlUrl } from "./controlUrl";
 
-const CONTROL = "http://127.0.0.1:17392";
+const CONTROL = resolveControlUrl(process.env.ISYNC_CONTROL_URL);
 
 type Status = {
   ok: boolean;

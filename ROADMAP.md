@@ -12,11 +12,8 @@ phone controls), KDE Connect power-user features second.
 - [ ] N2b. Camera photo / scan (B3 camera half)
 - [ ] B6. One-time location share
 - [ ] C1. Plugin / custom-command system
-- [ ] D1. Shipping: Windows installer + signed Android release
 - [ ] D2. Localisation (English + German)
 - [ ] D3. Accessibility & keyboard navigation pass
-- [ ] D4. Automated E2E verification of the loopback API
-- [ ] D5. Relay observability
 - [ ] Research: per-app phone windows / mirror with input+audio (local scrcpy only)
 - [ ] Research: PC-from-phone lock/sleep + touchpad/presentation (LAN only)
 - [ ] Share: Interactive remote terminal announcement (draft in SHARE.md)
@@ -53,3 +50,6 @@ phone controls), KDE Connect power-user features second.
 - [x] C5. Clipboard rules / auto-actions
 - [x] C3. Pairing with a short authentication string (SAS)
 - [x] Share clipboard history search/pin: free announcement draft in SHARE.md
+- [x] D5. Relay observability (`/health?deviceId=` diagnostic counters)
+- [x] D4. Loopback API verification (control.rs validation tests + `isync` stub harness)
+- [x] D1. Shipping config: `desktop:installer`, EAS profiles, env-gated Android signing (no secrets committed; v0.1.9 still has no APK asset)

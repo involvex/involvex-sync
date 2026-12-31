@@ -14,6 +14,12 @@ import {
   parseRelayHello,
   verifyRelayHello,
 } from "@involvex/protocol";
+import {
+  COUNTERS_KEY,
+  bumpRelayCounter,
+  readRelayCounters,
+  type RelayCounters,
+} from "./counters";
 
 export interface Env {
   PAIR_ROOM: DurableObjectNamespace;
@@ -74,6 +80,20 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/" || url.pathname === "/health") {
+      const devicePair = url.searchParams.get("deviceId");
+      // Bare / and /health stay the static caps probe. Per-room counters are
+      // diagnostic only and require the same pair id the WebSocket uses.
+      if (url.pathname === "/health" && devicePair) {
+        if (devicePair.length > 200) {
+          return new Response("deviceId required", { status: 400 });
+        }
+        const roomId = normalizePairId(devicePair);
+        const id = env.PAIR_ROOM.idFromName(roomId);
+        const stub = env.PAIR_ROOM.get(id);
+        return stub.fetch(
+          new Request("https://relay.internal/health", { method: "GET" }),
+        );
+      }
       return Response.json({
         ok: true,
         service: "involvex-sync-relay",
@@ -181,8 +201,28 @@ export class PairRoom implements DurableObject {
     return pending;
   }
 
+  private async bumpCounter(key: keyof RelayCounters): Promise<void> {
+    const current = readRelayCounters(
+      await this.state.storage.get(COUNTERS_KEY),
+    );
+    await this.state.storage.put(COUNTERS_KEY, bumpRelayCounter(current, key));
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/health") {
+      const counters = readRelayCounters(
+        await this.state.storage.get(COUNTERS_KEY),
+      );
+      return Response.json({
+        ok: true,
+        service: "involvex-sync-relay",
+        note: "ciphertext mailbox only",
+        diagnostic: true,
+        counters,
+      });
+    }
+
     const pairParam = url.searchParams.get("deviceId") ?? "";
     const roomId = normalizePairId(pairParam);
     // Explicit self id wins: the old heuristic (first free half of `A:B`)
@@ -232,6 +272,7 @@ export class PairRoom implements DurableObject {
     for (const [ws, pending] of this.pending) {
       if (now - pending.connectedAt < HELLO_TIMEOUT_MS) continue;
       this.pending.delete(ws);
+      await this.bumpCounter("helloFailures");
       try {
         ws.send(JSON.stringify({ error: "hello timeout" }));
       } catch {
@@ -269,6 +310,7 @@ export class PairRoom implements DurableObject {
 
     // Live forward fits a sealed file_chunk; larger frames are rejected.
     if (raw.length > RELAY_LIVE_MAX_CHARS) {
+      await this.bumpCounter("rejectedOversize");
       ws.send(JSON.stringify({ error: "frame too large" }));
       return;
     }
@@ -285,19 +327,23 @@ export class PairRoom implements DurableObject {
       }
     }
 
-    if (!delivered) {
-      // Offline mailbox is for small frames only (clipboard/link/notes/commands).
-      if (raw.length > RELAY_QUEUE_MAX_CHARS) {
-        ws.send(
-          JSON.stringify({ error: "peer offline; frame too large to queue" }),
-        );
-        return;
-      }
-      const queue =
-        (await this.state.storage.get<QueuedFrame[]>("queue")) ?? [];
-      queue.push({ from, raw, ts: Date.now() });
-      await this.state.storage.put("queue", queue.slice(-RELAY_QUEUE_MAX));
+    if (delivered) {
+      await this.bumpCounter("forwardedLive");
+      return;
     }
+
+    // Offline mailbox is for small frames only (clipboard/link/notes/commands).
+    if (raw.length > RELAY_QUEUE_MAX_CHARS) {
+      await this.bumpCounter("rejectedOversize");
+      ws.send(
+        JSON.stringify({ error: "peer offline; frame too large to queue" }),
+      );
+      return;
+    }
+    const queue = (await this.state.storage.get<QueuedFrame[]>("queue")) ?? [];
+    queue.push({ from, raw, ts: Date.now() });
+    await this.state.storage.put("queue", queue.slice(-RELAY_QUEUE_MAX));
+    await this.bumpCounter("queuedOffline");
   }
 
   private async handleHello(
@@ -307,14 +353,17 @@ export class PairRoom implements DurableObject {
   ): Promise<void> {
     const hello = parseRelayHello(raw);
     if (!hello) {
+      await this.bumpCounter("helloFailures");
       ws.send(JSON.stringify({ error: "hello required" }));
       return;
     }
     if (hello.deviceId !== pending.deviceId) {
+      await this.bumpCounter("helloFailures");
       ws.send(JSON.stringify({ error: "hello device mismatch" }));
       return;
     }
     if (hello.roomId !== pending.roomId) {
+      await this.bumpCounter("helloFailures");
       ws.send(JSON.stringify({ error: "hello room mismatch" }));
       return;
     }
@@ -322,6 +371,7 @@ export class PairRoom implements DurableObject {
     const pinKey = `pin:${pending.deviceId}`;
     const pinned = (await this.state.storage.get<string>(pinKey)) ?? null;
     if (!verifyRelayHello(hello, pending.roomId, pinned)) {
+      await this.bumpCounter("helloFailures");
       ws.send(JSON.stringify({ error: "hello invalid" }));
       try {
         ws.close(1008, "hello invalid");

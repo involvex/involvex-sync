@@ -16,7 +16,14 @@ import {
   normalizePairId,
   resolveDeviceId,
   sanitizeId,
+  PairRoom,
 } from "./index";
+import worker from "./index";
+import {
+  bumpRelayCounter,
+  emptyRelayCounters,
+  readRelayCounters,
+} from "./counters";
 
 const room = (...ids: string[]) =>
   new Map<string, WebSocket>(ids.map((id) => [id, {} as WebSocket]));
@@ -183,5 +190,255 @@ describe("relay frame sizing", () => {
     const hello = buildRelayHello(a, b.deviceId);
     expect(hello.roomId).toBe(normalizePairId(`${a.deviceId}:${b.deviceId}`));
     expect(hello.deviceId).toBe(a.deviceId);
+  });
+});
+
+describe("relay counters", () => {
+  test("reads missing or malformed storage as zeros", () => {
+    expect(readRelayCounters(undefined)).toEqual(emptyRelayCounters());
+    expect(
+      readRelayCounters({ forwardedLive: -1, queuedOffline: "x" }),
+    ).toEqual(emptyRelayCounters());
+  });
+
+  test("bumps one field without mutating the input", () => {
+    const start = emptyRelayCounters();
+    const next = bumpRelayCounter(start, "helloFailures");
+    expect(start.helloFailures).toBe(0);
+    expect(next.helloFailures).toBe(1);
+  });
+});
+
+type Store = Map<string, unknown>;
+
+class FakeSocket {
+  sent: string[] = [];
+  closed = false;
+  private attachment: unknown = null;
+  send(data: string) {
+    this.sent.push(data);
+  }
+  close() {
+    this.closed = true;
+  }
+  serializeAttachment(value: unknown) {
+    this.attachment = value;
+  }
+  deserializeAttachment() {
+    return this.attachment;
+  }
+}
+
+function installWebSocketPair() {
+  const g = globalThis as typeof globalThis & {
+    WebSocketPair?: new () => { 0: FakeSocket; 1: FakeSocket };
+  };
+  if (g.WebSocketPair) return;
+  g.WebSocketPair = class {
+    0: FakeSocket;
+    1: FakeSocket;
+    constructor() {
+      this[0] = new FakeSocket();
+      this[1] = new FakeSocket();
+    }
+  };
+}
+
+function mockRoomState() {
+  const store: Store = new Map();
+  const sockets: FakeSocket[] = [];
+  return {
+    store,
+    sockets,
+    state: {
+      storage: {
+        get<T>(key: string): Promise<T | undefined> {
+          return Promise.resolve(store.get(key) as T | undefined);
+        },
+        put(key: string, value: unknown) {
+          store.set(key, value);
+          return Promise.resolve();
+        },
+        setAlarm(_when: number) {
+          return Promise.resolve();
+        },
+      },
+      getWebSockets() {
+        return sockets;
+      },
+      acceptWebSocket(ws: FakeSocket) {
+        sockets.push(ws);
+      },
+      blockConcurrencyWhile(fn: () => Promise<unknown>) {
+        return fn();
+      },
+    },
+  };
+}
+
+async function admit(
+  room: PairRoom,
+  sockets: FakeSocket[],
+  pair: string,
+  self: string,
+  helloJson: string,
+) {
+  const before = sockets.length;
+  await room.fetch(
+    new Request(
+      `https://relay/ws?deviceId=${encodeURIComponent(pair)}&self=${encodeURIComponent(self)}`,
+    ),
+  );
+  const server = sockets[before];
+  if (!server) throw new Error("server socket was not accepted");
+  await room.webSocketMessage(server as unknown as WebSocket, helloJson);
+  return server;
+}
+
+describe("PairRoom diagnostics", () => {
+  test("counts forward, queue, oversize reject, and hello failure", async () => {
+    installWebSocketPair();
+    const mock = mockRoomState();
+    const room = new PairRoom(
+      mock.state as unknown as DurableObjectState,
+      {} as never,
+    );
+
+    const a = generateDeviceKeys();
+    const b = generateDeviceKeys();
+    const pair = `${a.deviceId}:${b.deviceId}`;
+    const helloA = JSON.stringify(buildRelayHello(a, b.deviceId));
+    const helloB = JSON.stringify(buildRelayHello(b, a.deviceId));
+
+    const sockA = await admit(room, mock.sockets, pair, a.deviceId, helloA);
+    expect(sockA.sent.some((line) => line.includes('"ok":"hello"'))).toBe(true);
+
+    // Peer is absent: a small frame enters the offline mailbox.
+    await room.webSocketMessage(
+      sockA as unknown as WebSocket,
+      JSON.stringify({ from: a.deviceId, n: 1 }),
+    );
+
+    const sockB = await admit(room, mock.sockets, pair, b.deviceId, helloB);
+    await room.webSocketMessage(
+      sockA as unknown as WebSocket,
+      JSON.stringify({ from: a.deviceId, n: 2 }),
+    );
+    expect(sockB.sent.some((line) => line.includes('"n":2'))).toBe(true);
+
+    await room.webSocketMessage(
+      sockA as unknown as WebSocket,
+      JSON.stringify({
+        from: a.deviceId,
+        pad: "x".repeat(RELAY_LIVE_MAX_CHARS),
+      }),
+    );
+
+    const pendingBefore = mock.sockets.length;
+    await room.fetch(
+      new Request(
+        `https://relay/ws?deviceId=${encodeURIComponent(pair)}&self=${encodeURIComponent(a.deviceId)}`,
+      ),
+    );
+    const pending = mock.sockets[pendingBefore];
+    if (!pending) throw new Error("pending socket missing");
+    await room.webSocketMessage(pending as unknown as WebSocket, "not-a-hello");
+
+    // Offline + larger than the queue cap, smaller than the live cap.
+    room.webSocketClose(sockB as unknown as WebSocket);
+    const queuedOversize = JSON.stringify({
+      from: a.deviceId,
+      pad: "y".repeat(RELAY_QUEUE_MAX_CHARS),
+    });
+    expect(queuedOversize.length).toBeGreaterThan(RELAY_QUEUE_MAX_CHARS);
+    expect(queuedOversize.length).toBeLessThanOrEqual(RELAY_LIVE_MAX_CHARS);
+    await room.webSocketMessage(sockA as unknown as WebSocket, queuedOversize);
+
+    const health = await room.fetch(new Request("https://relay/health"));
+    const body = await health.json<{
+      diagnostic: boolean;
+      counters: {
+        forwardedLive: number;
+        queuedOffline: number;
+        rejectedOversize: number;
+        helloFailures: number;
+      };
+    }>();
+    expect(body.diagnostic).toBe(true);
+    expect(body.counters.forwardedLive).toBe(1);
+    expect(body.counters.queuedOffline).toBe(1);
+    expect(body.counters.rejectedOversize).toBe(2);
+    expect(body.counters.helloFailures).toBe(1);
+  });
+
+  test("counters survive a storage round-trip the way hibernation would", async () => {
+    const mock = mockRoomState();
+    mock.store.set("counters", {
+      forwardedLive: 4,
+      queuedOffline: 2,
+      rejectedOversize: 1,
+      helloFailures: 3,
+    });
+    const room = new PairRoom(
+      mock.state as unknown as DurableObjectState,
+      {} as never,
+    );
+    const health = await room.fetch(new Request("https://relay/health"));
+    const body = await health.json<{
+      counters: { forwardedLive: number; helloFailures: number };
+    }>();
+    expect(body.counters.forwardedLive).toBe(4);
+    expect(body.counters.helloFailures).toBe(3);
+  });
+});
+
+describe("worker /health", () => {
+  const staticHealth = {
+    ok: true,
+    service: "involvex-sync-relay",
+    note: "ciphertext mailbox only",
+    liveMaxChars: RELAY_LIVE_MAX_CHARS,
+    queueMaxChars: RELAY_QUEUE_MAX_CHARS,
+  };
+
+  test("bare /health keeps the static caps shape", async () => {
+    const res = await worker.fetch(
+      new Request("https://involvex-sync.involvex.workers.dev/health"),
+      { PAIR_ROOM: {} as DurableObjectNamespace },
+    );
+    expect(await res.json()).toEqual(staticHealth);
+  });
+
+  test("/health?deviceId forwards to the pair room", async () => {
+    let seen = "";
+    const env = {
+      PAIR_ROOM: {
+        idFromName(name: string) {
+          seen = name;
+          return { name };
+        },
+        get() {
+          return {
+            fetch: () =>
+              Promise.resolve(
+                Response.json({
+                  ok: true,
+                  diagnostic: true,
+                  counters: emptyRelayCounters(),
+                }),
+              ),
+          };
+        },
+      },
+    };
+    const res = await worker.fetch(
+      new Request(
+        "https://involvex-sync.involvex.workers.dev/health?deviceId=b:a",
+      ),
+      env as never,
+    );
+    expect(seen).toBe("a:b");
+    const body = await res.json<{ diagnostic: boolean }>();
+    expect(body.diagnostic).toBe(true);
   });
 });

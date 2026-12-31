@@ -35,6 +35,10 @@ pub struct ControlSnapshot {
     /// Relay fallback toggle, published so `/v1/doctor` can explain the path.
     #[serde(default)]
     pub relay_enabled: bool,
+    /// Desktop **Allow remote PowerShell** setting. Default off so a missing
+    /// snapshot field cannot run `pwsh` through the loopback API.
+    #[serde(default)]
+    pub allow_remote_pwsh: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -548,40 +552,24 @@ async fn handle(
         }
         ("POST", "/v1/remote") => {
             let payload = body.trim().to_string();
-            if payload.is_empty() {
-                (
+            match parse_remote_payload(&payload) {
+                Err(error) => (
                     400,
                     "application/json",
-                    r#"{"ok":false,"error":"empty remote payload"}"#.into(),
-                )
-            } else {
-                match serde_json::from_str::<serde_json::Value>(&payload) {
-                    Ok(v) => {
-                        let shell = v
-                            .get("shell")
-                            .and_then(|s| s.as_str())
-                            .unwrap_or("");
-                        let command = v
-                            .get("command")
-                            .and_then(|c| c.as_str())
-                            .unwrap_or("");
-                        if (shell == "termux" || shell == "pwsh") && !command.is_empty()
-                        {
-                            let _ = app.emit("isync-remote", payload);
-                            (202, "application/json", r#"{"ok":true}"#.into())
-                        } else {
-                            (
-                                400,
-                                "application/json",
-                                r#"{"ok":false,"error":"body must be JSON {shell:\"termux\"|\"pwsh\", command}"}"#.into(),
-                            )
-                        }
+                    format!(r#"{{"ok":false,"error":"{error}"}}"#),
+                ),
+                Ok((shell, _command)) => {
+                    let allow_pwsh = snap.lock().allow_remote_pwsh;
+                    if !remote_pwsh_allowed(&shell, allow_pwsh) {
+                        (
+                            403,
+                            "application/json",
+                            r#"{"ok":false,"error":"remote PowerShell is disabled"}"#.into(),
+                        )
+                    } else {
+                        let _ = app.emit("isync-remote", payload);
+                        (202, "application/json", r#"{"ok":true}"#.into())
                     }
-                    Err(_) => (
-                        400,
-                        "application/json",
-                        r#"{"ok":false,"error":"body must be JSON {shell, command}"}"#.into(),
-                    ),
                 }
             }
         }
@@ -600,6 +588,12 @@ async fn handle(
                     400,
                     "application/json",
                     r#"{"ok":false,"error":"empty url"}"#.into(),
+                )
+            } else if parse_share_control_payload(&url).is_none() {
+                (
+                    400,
+                    "application/json",
+                    r#"{"ok":false,"error":"need an http(s) url"}"#.into(),
                 )
             } else {
                 let _ = app.emit("isync-share", url);
@@ -889,13 +883,225 @@ async fn handle(
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_http_strips_query_and_keeps_body() {
+        let (method, path, body) =
+            parse_http("POST /v1/share?x=1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nhttps://example.com")
+                .expect("parse");
+        assert_eq!(method, "POST");
+        assert_eq!(path, "/v1/share");
+        assert_eq!(body, "https://example.com");
+    }
+
+    #[test]
+    fn allowed_url_accepts_http_and_https() {
+        assert_eq!(
+            parse_allowed_url("https://example.com/path?q=1").as_deref(),
+            Some("https://example.com/path?q=1")
+        );
+        assert_eq!(
+            parse_allowed_url("  http://example.com  ").as_deref(),
+            Some("http://example.com")
+        );
+    }
+
+    #[test]
+    fn allowed_url_rejects_unsafe_schemes_and_credentials() {
+        assert!(parse_allowed_url("javascript:alert(1)").is_none());
+        assert!(parse_allowed_url("file:///etc/passwd").is_none());
+        assert!(parse_allowed_url("intent://scan/#Intent;scheme=zxing;end").is_none());
+        assert!(parse_allowed_url("https://user:pass@evil.com").is_none());
+        assert!(parse_allowed_url("").is_none());
+    }
+
+    #[test]
+    fn share_payload_accepts_plain_url_and_timestamp_json() {
+        assert_eq!(
+            parse_share_control_payload("https://example.com/a").as_deref(),
+            Some("https://example.com/a")
+        );
+        let json = r#"{"url":"https://youtu.be/dQw4w9wgGcQ","timestampSeconds":90}"#;
+        assert_eq!(
+            parse_share_control_payload(json).as_deref(),
+            Some("https://youtu.be/dQw4w9wgGcQ")
+        );
+    }
+
+    #[test]
+    fn share_payload_rejects_bad_url_and_timestamp() {
+        assert!(parse_share_control_payload("javascript:alert(1)").is_none());
+        assert!(parse_share_control_payload(
+            r#"{"url":"https://example.com","timestampSeconds":-2}"#
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn remote_payload_requires_shell_and_command() {
+        assert_eq!(
+            parse_remote_payload(r#"{"shell":"pwsh","command":"Get-Date"}"#).unwrap(),
+            ("pwsh".into(), "Get-Date".into())
+        );
+        assert!(parse_remote_payload("").is_err());
+        assert!(parse_remote_payload("not-json").is_err());
+        assert!(parse_remote_payload(r#"{"shell":"bash","command":"id"}"#).is_err());
+        assert!(parse_remote_payload(r#"{"shell":"pwsh","command":""}"#).is_err());
+    }
+
+    #[test]
+    fn remote_pwsh_is_denied_when_the_setting_is_off() {
+        assert!(!remote_pwsh_allowed("pwsh", false));
+        assert!(remote_pwsh_allowed("pwsh", true));
+        assert!(remote_pwsh_allowed("termux", false));
+    }
+}
+
+/// Loopback `POST /v1/remote` with `shell: pwsh` is allowed only when the
+/// desktop setting is on. Termux stays a separate phone-side opt-in.
+pub fn remote_pwsh_allowed(shell: &str, allow_remote_pwsh: bool) -> bool {
+    shell != "pwsh" || allow_remote_pwsh
+}
+
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         202 => "Accepted",
         400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
         _ => "Error",
+    }
+}
+
+const MAX_SHARE_URL_CHARS: usize = 8192;
+const MAX_SHARE_TIMESTAMP_SECONDS: u64 = 7 * 24 * 60 * 60;
+
+/// Same allowlist as `@involvex/protocol` `parseAllowedUrl`: http(s) only,
+/// no credentials, hostname required.
+pub fn parse_allowed_url(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_SHARE_URL_CHARS {
+        return None;
+    }
+    let candidate = extract_url_candidate(trimmed)?;
+    let lower = candidate.to_ascii_lowercase();
+    let scheme_len = if lower.starts_with("https://") {
+        8
+    } else if lower.starts_with("http://") {
+        7
+    } else {
+        return None;
+    };
+    let rest = &candidate[scheme_len..];
+    if rest.is_empty() {
+        return None;
+    }
+    let authority_end = rest
+        .find(['/', '?', '#'])
+        .unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = if let Some(stripped) = authority.strip_prefix('[') {
+        let end = stripped.find(']')?;
+        let host = &stripped[..end];
+        if host.is_empty() {
+            return None;
+        }
+        host
+    } else {
+        let host = authority.split(':').next().unwrap_or("");
+        if host.is_empty() {
+            return None;
+        }
+        host
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some(candidate)
+}
+
+fn extract_url_candidate(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return text.split_whitespace().next().map(str::to_string);
+    }
+    let http = lower.find("http://");
+    let https = lower.find("https://");
+    let start = match (http, https) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => return None,
+    };
+    let slice = &text[start..];
+    let end = slice
+        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+        .unwrap_or(slice.len());
+    let token = &slice[..end];
+    if token.is_empty() {
+        None
+    } else {
+        Some(token.to_string())
+    }
+}
+
+fn sanitize_share_timestamp(value: &serde_json::Value) -> Option<u64> {
+    let number = value.as_f64()?;
+    if !number.is_finite() || number < 0.0 {
+        return None;
+    }
+    let whole = number.floor() as u64;
+    if whole > MAX_SHARE_TIMESTAMP_SECONDS {
+        return None;
+    }
+    Some(whole)
+}
+
+/// Loopback share body: a plain URL, or JSON `{ url, timestampSeconds? }`.
+pub fn parse_share_control_payload(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with('{') {
+        let parsed: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+        let url = parsed.get("url")?.as_str()?;
+        let allowed = parse_allowed_url(url)?;
+        if let Some(ts) = parsed.get("timestampSeconds") {
+            sanitize_share_timestamp(ts)?;
+        }
+        return Some(allowed);
+    }
+    parse_allowed_url(trimmed)
+}
+
+/// Returns `(shell, command)` or a stable error string for the JSON body.
+pub fn parse_remote_payload(raw: &str) -> Result<(String, String), &'static str> {
+    let payload = raw.trim();
+    if payload.is_empty() {
+        return Err("empty remote payload");
+    }
+    let parsed: serde_json::Value = serde_json::from_str(payload)
+        .map_err(|_| "body must be JSON {shell, command}")?;
+    let shell = parsed
+        .get("shell")
+        .and_then(|s| s.as_str())
+        .unwrap_or("");
+    let command = parsed
+        .get("command")
+        .and_then(|c| c.as_str())
+        .unwrap_or("");
+    if (shell == "termux" || shell == "pwsh") && !command.is_empty() {
+        Ok((shell.to_string(), command.to_string()))
+    } else {
+        Err("body must be JSON {shell:termux|pwsh, command}")
     }
 }
 
