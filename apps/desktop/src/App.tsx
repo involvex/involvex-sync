@@ -21,6 +21,9 @@ import {
   type PhotoStatusPayload,
   type MessageItemRef,
   type MessageStatusPayload,
+  type CallLogRef,
+  type CallStatePayload,
+  type CallStatusPayload,
   type SecretKind,
 } from "@involvex/protocol";
 import { getVersion } from "@tauri-apps/api/app";
@@ -112,6 +115,12 @@ import {
   upsertIncomingMessage,
   type InboxThread,
 } from "./services/messagesInbox";
+import {
+  formatCallHistoryLine,
+  formatCallLabel,
+  replaceCallHistory,
+  upsertLiveCall,
+} from "./services/callsInbox";
 import { extractNotificationCode } from "./services/notificationOtp";
 import { enqueueOutbox, listOutbox, removeOutboxItem } from "./services/outbox";
 import { RelayClient } from "./services/relay";
@@ -252,6 +261,7 @@ type NavTab =
   | "files"
   | "photos"
   | "messages"
+  | "calls"
   | "notes"
   | "commands"
   | "keyboard"
@@ -307,6 +317,7 @@ const NAV_LABELS: Record<NavTab, string> = {
   files: "Files",
   photos: "Photos",
   messages: "Messages",
+  calls: "Calls",
   notes: "Notes & Vault",
   commands: "Commands",
   keyboard: "Keyboard",
@@ -320,6 +331,7 @@ const NAV_ICONS: Record<NavTab, string> = {
   files: "folder_open",
   photos: "photo_library",
   messages: "sms",
+  calls: "call",
   notes: "lock",
   commands: "terminal",
   keyboard: "keyboard",
@@ -440,6 +452,16 @@ export default function App() {
   const [messageComposeBody, setMessageComposeBody] = useState("");
   const messageThreadsRef = useRef<InboxThread[]>([]);
   messageThreadsRef.current = messageThreads;
+  const [callHistory, setCallHistory] = useState<CallLogRef[]>([]);
+  const [callStatus, setCallStatus] = useState<CallStatusPayload | null>(null);
+  const [liveCall, setLiveCall] = useState<CallStatePayload | null>(null);
+  const [callError, setCallError] = useState("");
+  const [callBusy, setCallBusy] = useState(false);
+  const [callDialNumber, setCallDialNumber] = useState("");
+  const callHistoryRef = useRef<CallLogRef[]>([]);
+  callHistoryRef.current = callHistory;
+  const liveCallRef = useRef<CallStatePayload | null>(null);
+  liveCallRef.current = liveCall;
   const selectedMessageThreadRef = useRef<InboxThread | null>(null);
   selectedMessageThreadRef.current = selectedMessageThread;
   const photoBackupLedgerRef = useRef<PhotoBackupLedger>(
@@ -944,6 +966,59 @@ export default function App() {
         } else {
           setMessageError(result.error ?? "SMS send failed");
           log(`sms send failed: ${result.error ?? "unknown"}`);
+        }
+      },
+      onCallStatus: (status) => {
+        setCallStatus(status);
+      },
+      onCallHistory: (list) => {
+        setCallBusy(false);
+        if (list.error) setCallError(list.error);
+        else if (list.denied) {
+          setCallError(
+            "Call log access is off on the phone. Incoming-call notice still works when phone state is granted.",
+          );
+        } else setCallError("");
+        setCallHistory(replaceCallHistory(list.calls));
+      },
+      onCallState: (state) => {
+        if (!settingsRef.current.showPhoneCalls) return;
+        const next = upsertLiveCall(liveCallRef.current, state);
+        setLiveCall(next);
+        if (state.state === "ringing" || state.state === "offhook") {
+          const label = formatCallLabel(state);
+          toast(label, "info");
+          void (async () => {
+            try {
+              let granted = await isPermissionGranted();
+              if (!granted) {
+                const perm = await requestPermission();
+                granted = perm === "granted";
+              }
+              if (granted) {
+                sendNotification({
+                  title: "Phone call",
+                  body: label,
+                });
+              }
+            } catch {
+              /* notification optional */
+            }
+          })();
+          log("phone call state");
+        } else {
+          log("phone call ended");
+        }
+      },
+      onCallDialResult: (result) => {
+        if (result.ok) {
+          toast("Dial started on phone", "ok");
+          log("call dial started");
+        } else {
+          const err = result.error ?? "Call dial failed";
+          setCallError(err);
+          toast(err, "err");
+          log("call dial failed");
         }
       },
       onFileTransfer: async (file) => {
@@ -1795,6 +1870,47 @@ export default function App() {
         }),
       );
       unsubs.push(
+        await listen<string>("isync-calls", () => {
+          if (!settingsRef.current.showPhoneCalls) {
+            log("isync calls ignored: show phone calls off");
+            return;
+          }
+          void sessionRef.current
+            ?.sendCallHistoryRequest({
+              requestId: `ch-${Date.now()}`,
+              offset: 0,
+              limit: 12,
+            })
+            .then(() => log("isync calls refresh"))
+            .catch((err) => log(`isync calls failed: ${String(err)}`));
+        }),
+      );
+      unsubs.push(
+        await listen<string>("isync-call", (e) => {
+          if (!settingsRef.current.showPhoneCalls) {
+            log("isync call ignored: show phone calls off");
+            return;
+          }
+          try {
+            const parsed = JSON.parse(e.payload || "{}") as { number?: string };
+            const number = (parsed.number || "").trim();
+            if (!number) {
+              log("isync call ignored: number required");
+              return;
+            }
+            void sessionRef.current
+              ?.sendCallDial({
+                requestId: `cd-${Date.now()}`,
+                number,
+              })
+              .then(() => log("isync call requested"))
+              .catch((err) => log(`isync call failed: ${String(err)}`));
+          } catch {
+            log("isync call ignored: bad JSON");
+          }
+        }),
+      );
+      unsubs.push(
         await listen<string>("isync-messages", (e) => {
           const raw = (e.payload || "").trim();
           if (!settingsRef.current.showPhoneMessages) {
@@ -2138,6 +2254,16 @@ export default function App() {
             source: row.source,
           }))
         : [],
+      calls: settings.showPhoneCalls
+        ? callHistoryRef.current.map((row) => ({
+            id: row.id,
+            number: row.number,
+            name: row.name,
+            date: row.date,
+            durationSec: row.durationSec,
+            kind: row.kind,
+          }))
+        : [],
       phoneQuickState: (() => {
         if (!activePeerId) return null;
         const reading = s?.phoneQuickStateFor(activePeerId);
@@ -2192,6 +2318,7 @@ export default function App() {
     phoneQuickEpoch,
     settings.showPhoneMedia,
     settings.showPhoneMessages,
+    settings.showPhoneCalls,
     notes,
     history,
     live,
@@ -3505,6 +3632,52 @@ export default function App() {
     } catch (e) {
       log(`notif code copy: ${String(e)}`);
       toast("Copy failed", "err");
+    }
+  }
+
+  async function refreshPhoneCalls(): Promise<void> {
+    if (!settings.showPhoneCalls) {
+      toast("Phone calls are off", "err");
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    setCallBusy(true);
+    try {
+      await session.sendCallHistoryRequest({
+        requestId: `ch-${Date.now()}`,
+        offset: 0,
+        limit: 12,
+      });
+    } catch (e) {
+      setCallBusy(false);
+      log(`call history: ${String(e)}`);
+      toast("Call list failed", "err");
+    }
+  }
+
+  async function dialPhoneFromPc(): Promise<void> {
+    const number = callDialNumber.trim();
+    if (!number) return;
+    if (!settings.showPhoneCalls) {
+      toast("Phone calls are off", "err");
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    try {
+      await session.sendCallDial({
+        requestId: `cd-${Date.now()}`,
+        number,
+      });
+      log("call dial requested");
+    } catch (e) {
+      log(`call dial: ${String(e)}`);
+      toast("Call dial failed", "err");
     }
   }
 
@@ -5632,6 +5805,75 @@ export default function App() {
           </article>
         ) : null}
 
+        {tab === "calls" ? (
+          <article className="card">
+            <h2>Phone calls</h2>
+            {!settings.showPhoneCalls ? (
+              <p className="hint">
+                Turn on Show phone calls in Settings. The phone must also enable
+                Share calls with PC.
+              </p>
+            ) : (
+              <>
+                <p className="muted small">
+                  Incoming and active calls are mirrored as a notice. Dial-out
+                  uses the phone. Answer and decline stay on the phone — this
+                  app is not the default dialer. No call audio is sent.
+                </p>
+                {callStatus?.denied ? (
+                  <p className="hint">
+                    Call log permission is missing on the phone. History is
+                    hidden; ringing notice still works if phone state is
+                    granted.
+                  </p>
+                ) : null}
+                {callError ? <p className="hint">{callError}</p> : null}
+                {!live && !relayEnabled ? (
+                  <p className="hint">{offlineHint}</p>
+                ) : null}
+                {liveCall && liveCall.state !== "idle" ? (
+                  <p className="hint">{formatCallLabel(liveCall)}</p>
+                ) : null}
+                <div className="row">
+                  <button
+                    type="button"
+                    disabled={callBusy || (!live && !relayEnabled)}
+                    onClick={() => void refreshPhoneCalls()}
+                  >
+                    Refresh
+                  </button>
+                </div>
+                <div className="stack">
+                  {callHistory.map((row) => (
+                    <button
+                      key={row.id}
+                      type="button"
+                      className="ghost"
+                      onClick={() => setCallDialNumber(row.number)}
+                    >
+                      {formatCallHistoryLine(row)}
+                    </button>
+                  ))}
+                </div>
+                <hr className="divider" />
+                <h3>Dial on phone</h3>
+                <input
+                  value={callDialNumber}
+                  onChange={(e) => setCallDialNumber(e.target.value)}
+                  placeholder="Phone number"
+                />
+                <button
+                  type="button"
+                  disabled={!callDialNumber.trim() || (!live && !relayEnabled)}
+                  onClick={() => void dialPhoneFromPc()}
+                >
+                  Call
+                </button>
+              </>
+            )}
+          </article>
+        ) : null}
+
         {tab === "files" ? (
           <article className="card">
             <h2>Files</h2>
@@ -6959,6 +7201,25 @@ export default function App() {
                       next.showPhoneNotifications
                         ? "phone notifications on"
                         : "phone notifications off",
+                    );
+                  }}
+                />
+                <ToggleSwitch
+                  checked={settings.showPhoneCalls}
+                  label="Show phone calls"
+                  description="Mirror ringing/active calls, list recent calls, and dial from this PC. Needs Share calls on the phone. No audio, no answer/decline."
+                  onChange={(val) => {
+                    const next = saveSettings({ showPhoneCalls: val });
+                    setSettings(next);
+                    if (!next.showPhoneCalls) {
+                      setCallHistory([]);
+                      setLiveCall(null);
+                      setCallError("");
+                    }
+                    log(
+                      next.showPhoneCalls
+                        ? "phone calls on"
+                        : "phone calls off",
                     );
                   }}
                 />
