@@ -21,6 +21,9 @@ import {
   type PhotoStatusPayload,
   type MessageItemRef,
   type MessageStatusPayload,
+  type CallLogRef,
+  type CallStatePayload,
+  type CallStatusPayload,
   type SecretKind,
 } from "@involvex/protocol";
 import { getVersion } from "@tauri-apps/api/app";
@@ -112,6 +115,11 @@ import {
   upsertIncomingMessage,
   type InboxThread,
 } from "./services/messagesInbox";
+import {
+  callDisplayName,
+  mergeCallLog,
+  shouldToastRinging,
+} from "./services/callsInbox";
 import { extractNotificationCode } from "./services/notificationOtp";
 import { enqueueOutbox, listOutbox, removeOutboxItem } from "./services/outbox";
 import { RelayClient } from "./services/relay";
@@ -252,6 +260,7 @@ type NavTab =
   | "files"
   | "photos"
   | "messages"
+  | "calls"
   | "notes"
   | "commands"
   | "keyboard"
@@ -307,6 +316,7 @@ const NAV_LABELS: Record<NavTab, string> = {
   files: "Files",
   photos: "Photos",
   messages: "Messages",
+  calls: "Calls",
   notes: "Notes & Vault",
   commands: "Commands",
   keyboard: "Keyboard",
@@ -320,6 +330,7 @@ const NAV_ICONS: Record<NavTab, string> = {
   files: "folder_open",
   photos: "photo_library",
   messages: "sms",
+  calls: "call",
   notes: "lock",
   commands: "terminal",
   keyboard: "keyboard",
@@ -442,6 +453,15 @@ export default function App() {
   messageThreadsRef.current = messageThreads;
   const selectedMessageThreadRef = useRef<InboxThread | null>(null);
   selectedMessageThreadRef.current = selectedMessageThread;
+  const [callRows, setCallRows] = useState<CallLogRef[]>([]);
+  const [callStatus, setCallStatus] = useState<CallStatusPayload | null>(null);
+  const [callState, setCallState] = useState<CallStatePayload | null>(null);
+  const [callError, setCallError] = useState("");
+  const [callBusy, setCallBusy] = useState(false);
+  const [callDialNumber, setCallDialNumber] = useState("");
+  const callRowsRef = useRef<CallLogRef[]>([]);
+  callRowsRef.current = callRows;
+  const lastRingToastRef = useRef<CallStatePayload | null>(null);
   const photoBackupLedgerRef = useRef<PhotoBackupLedger>(
     loadPhotoBackupLedger(),
   );
@@ -936,6 +956,54 @@ export default function App() {
               ];
           return [...nextSms, ...chat].sort((a, b) => b.date - a.date);
         });
+      },
+      onCallStatus: (status) => {
+        setCallStatus(status);
+      },
+      onCallLog: (list) => {
+        setCallBusy(false);
+        if (list.error) setCallError(list.error);
+        else if (list.denied) {
+          setCallError(
+            "Call log access is off on the phone. Grant call access in Android settings.",
+          );
+        } else setCallError("");
+        setCallRows((prev) => mergeCallLog(prev, list.calls));
+      },
+      onCallState: (state) => {
+        if (!settingsRef.current.showPhoneCalls) return;
+        setCallState(state);
+        if (!shouldToastRinging(lastRingToastRef.current, state)) return;
+        lastRingToastRef.current = state;
+        const who = callDisplayName(state);
+        toast(`Incoming call: ${who}`, "info");
+        void (async () => {
+          try {
+            let granted = await isPermissionGranted();
+            if (!granted) {
+              const perm = await requestPermission();
+              granted = perm === "granted";
+            }
+            if (granted) {
+              sendNotification({
+                title: "Incoming call",
+                body: who,
+              });
+            }
+          } catch {
+            /* notification optional */
+          }
+        })();
+      },
+      onCallDialResult: (result) => {
+        if (result.ok) {
+          log("call dialed");
+          toast("Calling on phone", "ok");
+        } else {
+          setCallError(result.error ?? "Call failed");
+          log(`call dial failed: ${result.error ?? "unknown"}`);
+          toast("Call failed", "err");
+        }
       },
       onMessageSendResult: (result) => {
         if (result.ok) {
@@ -1839,6 +1907,43 @@ export default function App() {
         }),
       );
       unsubs.push(
+        await listen<string>("isync-calls", (e) => {
+          const raw = (e.payload || "").trim();
+          if (!settingsRef.current.showPhoneCalls) {
+            log("isync calls ignored: show phone calls off");
+            return;
+          }
+          if (!raw) {
+            void sessionRef.current
+              ?.sendCallLogRequest({
+                requestId: `cl-${Date.now()}`,
+                offset: 0,
+                limit: 12,
+              })
+              .then(() => log("isync calls refresh"))
+              .catch((err) => log(`isync calls failed: ${String(err)}`));
+            return;
+          }
+          try {
+            const parsed = JSON.parse(raw) as { number?: string };
+            const number = (parsed.number || "").trim();
+            if (!number) {
+              log("isync call ignored: number required");
+              return;
+            }
+            void sessionRef.current
+              ?.sendCallDial({
+                requestId: `cd-${Date.now()}`,
+                number,
+              })
+              .then(() => log(`isync call ${number}`))
+              .catch((err) => log(`isync call failed: ${String(err)}`));
+          } catch {
+            log("isync call ignored: bad JSON");
+          }
+        }),
+      );
+      unsubs.push(
         await listen<string>("isync-media", (e) => {
           const action = (e.payload || "").trim();
           if (!settingsRef.current.showPhoneMedia) {
@@ -2138,6 +2243,16 @@ export default function App() {
             source: row.source,
           }))
         : [],
+      calls: settings.showPhoneCalls
+        ? callRowsRef.current.map((row) => ({
+            id: row.id,
+            number: row.number,
+            name: row.name ?? null,
+            date: row.date,
+            durationSec: row.durationSec,
+            kind: row.kind,
+          }))
+        : [],
       phoneQuickState: (() => {
         if (!activePeerId) return null;
         const reading = s?.phoneQuickStateFor(activePeerId);
@@ -2192,6 +2307,7 @@ export default function App() {
     phoneQuickEpoch,
     settings.showPhoneMedia,
     settings.showPhoneMessages,
+    settings.showPhoneCalls,
     notes,
     history,
     live,
@@ -3505,6 +3621,54 @@ export default function App() {
     } catch (e) {
       log(`notif code copy: ${String(e)}`);
       toast("Copy failed", "err");
+    }
+  }
+
+  async function refreshPhoneCalls(): Promise<void> {
+    if (!settings.showPhoneCalls) {
+      toast("Phone calls are off", "err");
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    setCallBusy(true);
+    try {
+      await session.sendCallLogRequest({
+        requestId: `cl-${Date.now()}`,
+        offset: 0,
+        limit: 12,
+      });
+    } catch (e) {
+      setCallBusy(false);
+      log(`call log: ${String(e)}`);
+      toast("Call list failed", "err");
+    }
+  }
+
+  async function dialPhoneFromPc(number: string): Promise<void> {
+    if (!settings.showPhoneCalls) {
+      toast("Phone calls are off", "err");
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    const trimmed = number.trim();
+    if (!trimmed) {
+      toast("Enter a phone number", "err");
+      return;
+    }
+    try {
+      await session.sendCallDial({
+        requestId: `cd-${Date.now()}`,
+        number: trimmed,
+      });
+    } catch (e) {
+      log(`call dial: ${String(e)}`);
+      toast("Call failed", "err");
     }
   }
 
@@ -5632,6 +5796,78 @@ export default function App() {
           </article>
         ) : null}
 
+        {tab === "calls" ? (
+          <article className="card">
+            <h2>Phone calls</h2>
+            {!settings.showPhoneCalls ? (
+              <p className="hint">
+                Turn on Show phone calls in Settings. The phone must also enable
+                Share calls with PC.
+              </p>
+            ) : (
+              <>
+                <p className="muted small">
+                  Incoming calls notify this PC. Dial-out starts the call on the
+                  phone. Answer and decline stay on the phone — involvex Sync
+                  does not take the default-dialer role. No call audio is sent.
+                </p>
+                {callStatus?.denied ? (
+                  <p className="hint">
+                    Call log or phone-state permission is missing on the phone.
+                  </p>
+                ) : null}
+                {callError ? <p className="hint">{callError}</p> : null}
+                {callState?.phase === "ringing" ? (
+                  <p className="hint">Ringing: {callDisplayName(callState)}</p>
+                ) : null}
+                {!live && !relayEnabled ? (
+                  <p className="hint">{offlineHint}</p>
+                ) : null}
+                <div className="row">
+                  <button
+                    type="button"
+                    disabled={callBusy || (!live && !relayEnabled)}
+                    onClick={() => void refreshPhoneCalls()}
+                  >
+                    Refresh
+                  </button>
+                </div>
+                <div className="stack">
+                  {callRows.map((row) => (
+                    <button
+                      key={row.id}
+                      type="button"
+                      className="ghost"
+                      onClick={() => {
+                        if (row.number) {
+                          setCallDialNumber(row.number);
+                          void dialPhoneFromPc(row.number);
+                        }
+                      }}
+                    >
+                      {callDisplayName(row)} · {row.kind} · {row.number || "—"}
+                    </button>
+                  ))}
+                </div>
+                <hr className="divider" />
+                <h3>Dial</h3>
+                <input
+                  value={callDialNumber}
+                  onChange={(e) => setCallDialNumber(e.target.value)}
+                  placeholder="Phone number"
+                />
+                <button
+                  type="button"
+                  disabled={!callDialNumber.trim() || (!live && !relayEnabled)}
+                  onClick={() => void dialPhoneFromPc(callDialNumber)}
+                >
+                  Call on phone
+                </button>
+              </>
+            )}
+          </article>
+        ) : null}
+
         {tab === "files" ? (
           <article className="card">
             <h2>Files</h2>
@@ -6959,6 +7195,26 @@ export default function App() {
                       next.showPhoneNotifications
                         ? "phone notifications on"
                         : "phone notifications off",
+                    );
+                  }}
+                />
+                <ToggleSwitch
+                  checked={settings.showPhoneCalls}
+                  label="Show phone calls"
+                  description="Incoming-call toasts, recent calls, and dial-out. Needs Share calls on the phone. Answer/decline stay on the phone."
+                  onChange={(val) => {
+                    const next = saveSettings({ showPhoneCalls: val });
+                    setSettings(next);
+                    if (!next.showPhoneCalls) {
+                      setCallRows([]);
+                      setCallState(null);
+                      setCallStatus(null);
+                      lastRingToastRef.current = null;
+                    }
+                    log(
+                      next.showPhoneCalls
+                        ? "phone calls on"
+                        : "phone calls off",
                     );
                   }}
                 />

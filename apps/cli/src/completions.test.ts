@@ -20,6 +20,8 @@ describe("isync completions", () => {
     expect(script).toContain("'powershell', 'pwsh', 'bash', 'zsh'");
     expect(script).toContain("'media'");
     expect(script).toContain("'messages'");
+    expect(script).toContain("'calls'");
+    expect(script).toContain("'call'");
   });
 
   test("bash and zsh scripts include the completions command", () => {

@@ -107,6 +107,14 @@ import {
   sendPhoneSms,
 } from "../modules/invx-sms/src";
 import {
+  dialPhoneNumber,
+  getCallPermissionState,
+  getPhoneCallState,
+  listPhoneCalls,
+  startCallWatch,
+  stopCallWatch,
+} from "../modules/invx-calls/src";
+import {
   addShareFilesListener,
   addShareListener,
   clearSharedFiles,
@@ -1236,6 +1244,96 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             : `sms send failed: ${result.error ?? "unknown"}`,
         );
       },
+      onCallLogRequest: async (request, from) => {
+        const s = sessionRef.current;
+        if (!s) return;
+        if (!appSettingsRef.current.callsEnabled) {
+          s.sendCallLog(
+            {
+              requestId: request.requestId,
+              calls: [],
+              total: 0,
+              error: "calls disabled",
+            },
+            from,
+          );
+          log("call log denied (calls off)");
+          return;
+        }
+        try {
+          const listed = await listPhoneCalls({
+            offset: request.offset,
+            limit: request.limit,
+          });
+          s.sendCallLog(
+            {
+              requestId: request.requestId,
+              calls: listed.calls,
+              total: listed.total,
+              denied: listed.denied,
+            },
+            from,
+          );
+          log(
+            listed.denied
+              ? "call log denied (permission)"
+              : `call log ${listed.calls.length}/${listed.total}`,
+          );
+        } catch (e) {
+          s.sendCallLog(
+            {
+              requestId: request.requestId,
+              calls: [],
+              total: 0,
+              error: String(e),
+            },
+            from,
+          );
+          log(`call log failed: ${String(e)}`);
+        }
+      },
+      onCallDial: async (dial, from) => {
+        const s = sessionRef.current;
+        if (!s) return;
+        if (!appSettingsRef.current.callsEnabled) {
+          s.sendCallDialResult(
+            {
+              requestId: dial.requestId,
+              ok: false,
+              error: "calls disabled",
+            },
+            from,
+          );
+          log("call dial denied (calls off)");
+          return;
+        }
+        if (s.activeDeviceId && from !== s.activeDeviceId) {
+          s.sendCallDialResult(
+            {
+              requestId: dial.requestId,
+              ok: false,
+              error: "not active peer",
+            },
+            from,
+          );
+          log("call dial ignored (not active peer)");
+          return;
+        }
+        const result = await dialPhoneNumber(dial.number);
+        s.sendCallDialResult(
+          {
+            requestId: dial.requestId,
+            ok: result.ok,
+            ...(result.error ? { error: result.error } : {}),
+          },
+          from,
+        );
+        log(
+          result.ok
+            ? `call dial ${dial.number}`
+            : `call dial failed: ${result.error ?? "unknown"}`,
+        );
+      },
       onMessageMmsFetch: async (fetch, from) => {
         const s = sessionRef.current;
         if (!s) return;
@@ -1661,6 +1759,64 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       clearInterval(incomingId);
     };
   }, [session, appSettings.messagesEnabled]);
+
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    let lastPhase = "";
+    let lastNumber = "";
+    let lastTs = 0;
+    const pushStatus = async () => {
+      const perm = await getCallPermissionState();
+      if (cancelled || !session.isOpen) return;
+      session.sendCallStatus({
+        enabled: appSettings.callsEnabled,
+        denied: !appSettings.callsEnabled || perm.denied,
+        canCall: appSettings.callsEnabled && perm.callGranted,
+      });
+    };
+    const pollState = async () => {
+      if (!appSettings.callsEnabled || cancelled || !session.isOpen) return;
+      const live = await getPhoneCallState();
+      if (!live || cancelled || !session.isOpen) return;
+      if (!lastPhase && live.phase === "idle") {
+        lastPhase = live.phase;
+        lastNumber = live.number;
+        lastTs = live.ts;
+        return;
+      }
+      const same =
+        live.phase === lastPhase &&
+        live.number === lastNumber &&
+        Math.abs(live.ts - lastTs) < 1500;
+      if (same) return;
+      lastPhase = live.phase;
+      lastNumber = live.number;
+      lastTs = live.ts;
+      session.sendCallState({
+        number: live.number,
+        ...(live.name ? { name: live.name } : {}),
+        direction: live.direction,
+        phase: live.phase,
+        ts: live.ts,
+      });
+    };
+    if (appSettings.callsEnabled) {
+      void startCallWatch();
+    } else {
+      void stopCallWatch();
+    }
+    void pushStatus();
+    void pollState();
+    const statusId = setInterval(() => void pushStatus(), 60_000);
+    const stateId = setInterval(() => void pollState(), 1_000);
+    return () => {
+      cancelled = true;
+      clearInterval(statusId);
+      clearInterval(stateId);
+      void stopCallWatch();
+    };
+  }, [session, appSettings.callsEnabled]);
 
   /**
    * Replay the full notes/secrets/vault snapshot to one host that just

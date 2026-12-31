@@ -137,6 +137,21 @@ InVx Termux package: `com.involvex.termux_app`.
 - Desktop Connection tab, tray torch/DND, and `isync phone`. Native rebuild
   after pulling `invx-notify` changes.
 
+## Calls
+
+- Opt-in on both sides (default off). Phone: **Share calls with PC**.
+  Desktop: **Show phone calls**.
+- Native `invx-calls` reads `CallLog` (`READ_CALL_LOG`), watches call phase
+  (`READ_PHONE_STATE`), and dials with `ACTION_CALL` (`CALL_PHONE`).
+- Incoming ringing shows a desktop toast. History and dial-out live on the
+  Calls tab and `isync calls` / `isync call`.
+- Answer / decline / hang-up stay on the phone. The Telecom spike found that
+  `acceptRingingCall` / `endCall` are deprecated (API 29) and the supported
+  path is default-dialer `InCallService`. involvex Sync does not take that
+  role and does not show a fake decline button.
+- No call audio over Sync. Text `call_state` may fall back to the relay.
+  Native rebuild required.
+
 ## Messages inbox
 
 - Opt-in on both sides (default off). Phone: **Share messages with PC**.

@@ -31,6 +31,7 @@ import {
   requestPhotoPermission,
 } from "../../modules/invx-photos/src";
 import { requestSmsPermission } from "../../modules/invx-sms/src";
+import { requestCallPermission } from "../../modules/invx-calls/src";
 import {
   parseClipboardHistoryMax,
   parseRelayFileBytesPerSec,
@@ -540,6 +541,37 @@ export function SettingsScreen({ onBack }: Props) {
                   });
                   setAppSettings(saved);
                   log(next ? "messages on" : "messages off");
+                })();
+              }}
+            />
+          </View>
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Share calls with PC</Text>
+              <Text style={styles.mono}>
+                Let the PC see ringing calls, recent call history, and dial out.
+                Answer and decline stay on the phone. Needs call log and phone
+                access.
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.callsEnabled}
+              accessibilityLabel="Share calls with PC"
+              onValueChange={(next) => {
+                void (async () => {
+                  if (next) {
+                    const perm = await requestCallPermission();
+                    if (perm.denied) {
+                      log(
+                        "Call access denied — history and ringing details stay hidden",
+                      );
+                    }
+                  }
+                  const saved = await saveAppSettings({
+                    callsEnabled: next,
+                  });
+                  setAppSettings(saved);
+                  log(next ? "calls on" : "calls off");
                 })();
               }}
             />

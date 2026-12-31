@@ -21,6 +21,7 @@ import type {
   PhotoListPayload,
   MessageIncomingPayload,
   MessageThreadPayload,
+  CallLogPayload,
   RemoteShell,
   SecretKind,
   WireFrame,
@@ -61,6 +62,12 @@ import {
   sanitizeMessageThread,
   sanitizeMessageThreadRequest,
   sanitizeMessageMmsFetch,
+  sanitizeCallState,
+  sanitizeCallStatus,
+  sanitizeCallLogRequest,
+  sanitizeCallLog,
+  sanitizeCallDial,
+  sanitizeCallDialResult,
 } from "./types";
 import { normalizeRelativePath } from "./relativePath";
 import {
@@ -1020,6 +1027,83 @@ export function messageMmsFetchBody(
   to?: string,
 ): MessageBody | null {
   const clean = sanitizeMessageMmsFetch(fetch);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function callStateBody(
+  from: string,
+  state: {
+    number?: unknown;
+    name?: unknown;
+    direction?: unknown;
+    phase?: unknown;
+    ts?: unknown;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeCallState(state);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function callStatusBody(
+  from: string,
+  status: {
+    enabled?: unknown;
+    denied?: unknown;
+    canCall?: unknown;
+    ts?: unknown;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeCallStatus(status);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function callLogRequestBody(
+  from: string,
+  request: { requestId: string; offset?: number; limit?: number },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeCallLogRequest(request);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function callLogBody(
+  from: string,
+  list: {
+    requestId: string;
+    calls?: CallLogPayload["calls"];
+    total?: number;
+    denied?: boolean;
+    error?: string;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeCallLog(list);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function callDialBody(
+  from: string,
+  dial: { requestId: string; number: string },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeCallDial(dial);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function callDialResultBody(
+  from: string,
+  result: { requestId: string; ok: boolean; error?: string },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeCallDialResult(result);
   if (!clean) return null;
   return createMessageBody(from, clean, to);
 }

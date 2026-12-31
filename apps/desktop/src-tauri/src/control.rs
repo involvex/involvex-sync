@@ -30,6 +30,8 @@ pub struct ControlSnapshot {
     pub phone_quick_state: Option<ControlPhoneQuickState>,
     #[serde(default)]
     pub messages: Vec<ControlMessageThread>,
+    #[serde(default)]
+    pub calls: Vec<ControlCallLog>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -52,6 +54,39 @@ struct MessageSendBody {
     body: String,
     #[serde(default)]
     thread_id: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlCallLog {
+    pub id: String,
+    pub number: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    pub date: i64,
+    pub duration_sec: i64,
+    pub kind: String,
+}
+
+#[derive(Deserialize)]
+struct CallDialBody {
+    number: String,
+}
+
+fn is_dialable_number(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 32 {
+        return false;
+    }
+    if trimmed.contains([':', '/', '\\', '?', '#', ';', '*']) {
+        return false;
+    }
+    let compact: String = trimmed
+        .chars()
+        .filter(|c| *c != ' ' && *c != '(' && *c != ')' && *c != '.' && *c != '-')
+        .collect();
+    let digits = compact.strip_prefix('+').unwrap_or(&compact);
+    (3..=20).contains(&digits.len()) && digits.chars().all(|c| c.is_ascii_digit())
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -524,6 +559,43 @@ async fn handle(
                         r#"{"ok":false,"error":"body must be JSON {address, body, threadId?}"}"#.into(),
                     ),
                 }
+            }
+        }
+        ("GET", "/v1/calls") => {
+            let calls = snap.lock().calls.clone();
+            (
+                200,
+                "application/json",
+                serde_json::to_string(&calls).unwrap_or_else(|_| "[]".into()),
+            )
+        }
+        ("POST", "/v1/call") => {
+            let trimmed = body.trim();
+            let parsed_number = if trimmed.starts_with('{') {
+                serde_json::from_str::<CallDialBody>(trimmed)
+                    .ok()
+                    .map(|parsed| parsed.number.trim().to_string())
+            } else if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+            match parsed_number {
+                Some(number) if is_dialable_number(&number) => {
+                    let payload = serde_json::json!({ "number": number }).to_string();
+                    let _ = app.emit("isync-calls", payload);
+                    (202, "application/json", r#"{"ok":true}"#.into())
+                }
+                Some(_) => (
+                    400,
+                    "application/json",
+                    r#"{"ok":false,"error":"number must be a dialable phone number"}"#.into(),
+                ),
+                None => (
+                    400,
+                    "application/json",
+                    r#"{"ok":false,"error":"body must be JSON {number} or a phone number"}"#.into(),
+                ),
             }
         }
         ("GET", "/v1/media") => {

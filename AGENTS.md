@@ -67,6 +67,8 @@ bun run isync -- media
 bun run isync -- media play_pause
 bun run isync -- phone
 bun run isync -- phone torch toggle
+bun run isync -- calls
+bun run isync -- call 5550100
 bun run isync -- show
 bun run isync -- keyboard type "hello"
 bun run isync -- keyboard key enter
@@ -189,6 +191,7 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - Chunked file resume: re-offer the same `transferId`; receivers keep partial assemblers and reply `file_ack` (`offset` + bitmap). **LAN only for files** and the over-relay byte/sec cap are local settings; clipboard images may still use the relay.
 - Photo list/fetch are metadata + existing `file_*` purposes (`photo_thumb` / `photo` / `photo_backup`). Phone **Share photos with PC** and desktop **Show phone photos** are separate opt-ins. Backup never deletes. `invx-photos` needs a native rebuild.
 - Messages inbox (`message_thread` / `message_incoming` / `message_send`) is SMS/MMS via `invx-sms` (`READ_SMS` / `SEND_SMS`). MMS attachment bytes ride existing `file_*` frames with purpose `mms`. Phone **Share messages with PC** and desktop **Show phone messages** are separate opt-ins. Chat apps use notification reply only — never read WhatsApp/Telegram/Signal databases. Denied SMS permission degrades to the notification inbox. Native rebuild required.
+- Calls v1 (`call_state` / `call_log` / `call_dial`) uses `invx-calls` (`READ_CALL_LOG` / `READ_PHONE_STATE` / `CALL_PHONE`). Phone **Share calls with PC** and desktop **Show phone calls** are separate opt-ins. Answer/decline stay on the phone — Telecom answer/end APIs need the default-dialer role. No call audio on Sync. Native rebuild required.
 
 ### Sources used
 
