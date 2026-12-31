@@ -10,9 +10,6 @@ phone controls), KDE Connect power-user features second.
 ## Later
 
 - [ ] N2b. Camera photo / scan (B3 camera half)
-- [ ] Connection Doctor (read-only diagnostics + `isync doctor`)
-- [ ] Timeline v1 (unified activity from existing stores)
-- [ ] Handoff v2 (optional timestamp/position on `share_url`)
 - [ ] Two-way folder sync with conflict copies
 - [ ] B6. One-time location share
 - [ ] C1. Plugin / custom-command system
@@ -31,6 +28,9 @@ phone controls), KDE Connect power-user features second.
 
 ## Done
 
+- [x] Connection Doctor (read-only diagnostics + `isync doctor`)
+- [x] Timeline v1 (unified activity from existing stores)
+- [x] Handoff v2 (optional timestamp on `share_url`)
 - [x] N6. Calls v1 + Telecom spike
 - [x] N5. Messages inbox v1 (SMS/MMS + chat notifications)
 - [x] N4. Photos browser + photo backup

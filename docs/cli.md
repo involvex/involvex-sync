@@ -14,10 +14,10 @@ isync status
 
 ## Global flags
 
-| Flag                   | Meaning                                                                                                                                                                                                                             |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--json`               | Machine-readable JSON for `status`, `peers`, `notes list`, `clipboard history`, `media`, `phone`, `messages`, `calls`. It may appear **anywhere** in the command line (`isync --json peers` and `isync peers --json` are the same). |
-| `--help`, `-h`, `help` | Print usage and exit 0. Bare `isync` prints usage and exits 1.                                                                                                                                                                      |
+| Flag                   | Meaning                                                                                                                                                                                                                                       |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--json`               | Machine-readable JSON for `status`, `doctor`, `peers`, `notes list`, `clipboard history`, `media`, `phone`, `messages`, `calls`. It may appear **anywhere** in the command line (`isync --json peers` and `isync peers --json` are the same). |
+| `--help`, `-h`, `help` | Print usage and exit 0. Bare `isync` prints usage and exits 1.                                                                                                                                                                                |
 
 Exit codes: `0` success · `1` usage error or a failed request · `2` desktop
 app not reachable on `127.0.0.1:17392` (start involvex Sync first).
@@ -33,6 +33,8 @@ Several commands fall back to stdin when their text argument is omitted
 ```bash
 isync status              # desktop + peer status (port, peer, RTT, battery)
 isync --json status       # same, as JSON
+isync doctor              # read-only LAN / relay / RTT / firewall checks
+isync --json doctor       # same, as JSON (`overall` + `checks[]`)
 isync show                # bring the desktop window forward
 isync peers               # list paired peers (● connected, ○ not)
 isync --json peers        # peers as a JSON array
@@ -81,6 +83,7 @@ the History tab) is what applies it.
 
 ```bash
 isync share https://example.com  # http(s) only, no embedded credentials
+isync share https://youtu.be/dQw4w9wgGcQ --at 90  # optional video start offset
 isync find                       # ring the phone (find-phone overlay)
 isync speak "hello from PC"      # phone TTS (needs the phone's Termux opt-in; stdin works too)
 ```

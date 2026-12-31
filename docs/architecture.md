@@ -54,7 +54,9 @@
   `TileService` is installed; then add the tile from the Quick Settings editor.
 - Images travel as chunked `file_*` with `purpose: "clipboard"` (≤2 MiB).
 - Clipboard sync never auto-opens URLs (stays on `clipboard_update` + history).
-  Use the explicit Send link UI for `share_url` open-in-browser.
+  Use the explicit Send link UI for `share_url` open-in-browser. An optional
+  `timestampSeconds` on `share_url` may seek YouTube/Vimeo; other hosts open
+  unchanged.
 - **Shared text clipboard history:** `clipboard_history_upsert` /
   `clipboard_history_delete` fan out to every connected host and replay on
   peer-online (same pattern as notes). Receiving a history row does not write
