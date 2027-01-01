@@ -53,6 +53,10 @@ export type MobileAppSettings = {
   messagesEnabled: boolean;
   /** Let the PC mirror call state, list recent calls, and dial out. Default false. */
   callsEnabled: boolean;
+  /** One-shot foreground location share. Default false. Never continuous. */
+  allowLocationShare: boolean;
+  /** Per-request still capture for the PC. Default false. */
+  allowCameraCapture: boolean;
   /** Auto-push clipboard changes while foreground or Sync Keyboard IME. */
   autoClipboardSync: boolean;
   /** Include images in auto clipboard sync. */
@@ -113,6 +117,8 @@ export const defaultMobileAppSettings: MobileAppSettings = {
   photoBackupEnabled: false,
   messagesEnabled: false,
   callsEnabled: false,
+  allowLocationShare: false,
+  allowCameraCapture: false,
   autoClipboardSync: false,
   autoClipboardImages: true,
   shizukuClipboardEnabled: false,
@@ -202,6 +208,14 @@ export async function loadAppSettings(): Promise<MobileAppSettings> {
         typeof parsed.callsEnabled === "boolean"
           ? parsed.callsEnabled
           : defaults.callsEnabled,
+      allowLocationShare:
+        typeof parsed.allowLocationShare === "boolean"
+          ? parsed.allowLocationShare
+          : defaults.allowLocationShare,
+      allowCameraCapture:
+        typeof parsed.allowCameraCapture === "boolean"
+          ? parsed.allowCameraCapture
+          : defaults.allowCameraCapture,
       autoClipboardSync:
         typeof parsed.autoClipboardSync === "boolean"
           ? parsed.autoClipboardSync
@@ -303,6 +317,14 @@ export async function saveAppSettings(
       typeof patch.callsEnabled === "boolean"
         ? patch.callsEnabled
         : current.callsEnabled,
+    allowLocationShare:
+      typeof patch.allowLocationShare === "boolean"
+        ? patch.allowLocationShare
+        : current.allowLocationShare,
+    allowCameraCapture:
+      typeof patch.allowCameraCapture === "boolean"
+        ? patch.allowCameraCapture
+        : current.allowCameraCapture,
     autoClipboardSync:
       typeof patch.autoClipboardSync === "boolean"
         ? patch.autoClipboardSync

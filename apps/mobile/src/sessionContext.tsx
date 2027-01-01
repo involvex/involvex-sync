@@ -16,9 +16,12 @@ import {
   mmsAttachmentRelativePath,
   planFolderSyncReceive,
   resolveFolderSyncMode,
+  SENSOR_REQUEST_TIMEOUT_MS,
   type PairAcceptPayload,
 } from "@involvex/protocol";
 import { useCameraPermissions } from "expo-camera";
+import * as Location from "expo-location";
+import { cameraCaptureGateError, locationShareGateError } from "./sensorGates";
 import * as Clipboard from "expo-clipboard";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
@@ -310,6 +313,18 @@ export type SessionContextValue = {
   scanOpen: boolean;
   setScanOpen: (v: boolean) => void;
   cameraPermission: ReturnType<typeof useCameraPermissions>[0];
+  cameraCapturePending: boolean;
+  cameraCaptureReady: boolean;
+  approveCameraCapture: () => void;
+  declineCameraCapture: () => void;
+  onCameraCaptureReady: () => void;
+  setCameraCaptureRef: (
+    ref: {
+      takePictureAsync: (opts?: {
+        quality?: number;
+      }) => Promise<{ uri: string }>;
+    } | null,
+  ) => void;
   mirrorNotifs: boolean;
   listenerGranted: boolean;
   imeReceive: boolean;
@@ -458,8 +473,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [pendingSasAccept, setPendingSasAccept] =
     useState<PairAcceptPayload | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
+  const [cameraCapturePending, setCameraCapturePending] = useState(false);
+  const [cameraCaptureReady, setCameraCaptureReady] = useState(false);
+  const cameraCaptureRef = useRef<{
+    takePictureAsync: (opts?: { quality?: number }) => Promise<{ uri: string }>;
+  } | null>(null);
+  const pendingCameraRef = useRef<{
+    requestId: string;
+    from: string;
+    timer: ReturnType<typeof setTimeout>;
+    resolve: (consent: "approved" | "declined" | "timeout") => void;
+  } | null>(null);
   const [scanLocked, setScanLocked] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const cameraPermissionRef = useRef(cameraPermission);
+  const requestCameraPermissionRef = useRef(requestCameraPermission);
+  cameraPermissionRef.current = cameraPermission;
+  requestCameraPermissionRef.current = requestCameraPermission;
   const [mirrorNotifs, setMirrorNotifs] = useState(false);
   const [listenerGranted, setListenerGranted] = useState(false);
   const [imeReceive, setImeReceive] = useState(false);
@@ -1607,6 +1637,176 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             from,
           );
           log("call dial failed");
+        }
+      },
+      onLocationRequest: async (request, from) => {
+        const s = sessionRef.current;
+        if (!s) return;
+        const enabled = appSettingsRef.current.allowLocationShare;
+        let permissionGranted = false;
+        if (enabled) {
+          try {
+            const current = await Location.getForegroundPermissionsAsync();
+            permissionGranted = current.granted;
+            if (!permissionGranted) {
+              const asked = await Location.requestForegroundPermissionsAsync();
+              permissionGranted = asked.granted;
+            }
+          } catch {
+            permissionGranted = false;
+          }
+        }
+        const gate = locationShareGateError({ enabled, permissionGranted });
+        if (gate) {
+          try {
+            s.sendLocationStatus(
+              { requestId: request.requestId, error: gate },
+              from,
+            );
+          } catch {
+            /* peer may have dropped */
+          }
+          log(`location denied (${gate})`);
+          return;
+        }
+        try {
+          const pos = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          });
+          s.sendLocationShare(
+            {
+              requestId: request.requestId,
+              lat: pos.coords.latitude,
+              lon: pos.coords.longitude,
+              accuracyM:
+                typeof pos.coords.accuracy === "number"
+                  ? pos.coords.accuracy
+                  : undefined,
+              timestampMs: pos.timestamp || Date.now(),
+            },
+            from,
+          );
+          log("location share → PC");
+        } catch (e) {
+          try {
+            s.sendLocationStatus(
+              {
+                requestId: request.requestId,
+                error: String(e).slice(0, 160) || "location unavailable",
+              },
+              from,
+            );
+          } catch {
+            /* peer may have dropped */
+          }
+          log(`location failed: ${String(e)}`);
+        }
+      },
+      onCameraCapture: async (request, from) => {
+        const s = sessionRef.current;
+        if (!s) return;
+        const reply = (status: {
+          ok?: boolean;
+          error?: string;
+          name?: string;
+        }) => {
+          try {
+            s.sendCameraStatus(
+              { requestId: request.requestId, ...status },
+              from,
+            );
+          } catch {
+            /* peer may have dropped */
+          }
+        };
+        if (!appSettingsRef.current.allowCameraCapture) {
+          reply({ error: "camera capture disabled" });
+          log("camera capture denied (toggle off)");
+          return;
+        }
+        if (pendingCameraRef.current) {
+          reply({ error: "camera capture busy" });
+          log("camera capture denied (busy)");
+          return;
+        }
+        let permissionGranted = Boolean(cameraPermissionRef.current?.granted);
+        if (!permissionGranted) {
+          try {
+            const asked = await requestCameraPermissionRef.current();
+            permissionGranted = Boolean(asked?.granted);
+          } catch {
+            permissionGranted = false;
+          }
+        }
+        if (!permissionGranted) {
+          reply({ error: "camera permission denied" });
+          log("camera capture denied (permission)");
+          return;
+        }
+        const consent = await new Promise<"approved" | "declined" | "timeout">(
+          (resolve) => {
+            const timer = setTimeout(() => {
+              pendingCameraRef.current = null;
+              setCameraCapturePending(false);
+              setCameraCaptureReady(false);
+              resolve("timeout");
+            }, SENSOR_REQUEST_TIMEOUT_MS);
+            pendingCameraRef.current = {
+              requestId: request.requestId,
+              from,
+              timer,
+              resolve,
+            };
+            setCameraCapturePending(true);
+            setCameraCaptureReady(false);
+          },
+        );
+        const gate = cameraCaptureGateError({
+          enabled: true,
+          permissionGranted: true,
+          consent,
+        });
+        if (gate) {
+          reply({ error: gate });
+          log(`camera capture ${gate}`);
+          return;
+        }
+        setCameraCaptureReady(true);
+        const started = Date.now();
+        while (!cameraCaptureRef.current && Date.now() - started < 8_000) {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const cam = cameraCaptureRef.current;
+        if (!cam) {
+          setCameraCapturePending(false);
+          setCameraCaptureReady(false);
+          reply({ error: "camera not ready" });
+          log("camera capture failed (not ready)");
+          return;
+        }
+        try {
+          const picture = await cam.takePictureAsync({ quality: 0.7 });
+          if (!picture?.uri) throw new Error("camera returned no image");
+          const dataBase64 = await FileSystem.readAsStringAsync(picture.uri, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+          const name = `${request.requestId}.jpg`;
+          await s.sendFile({
+            name,
+            mimeType: "image/jpeg",
+            dataBase64,
+            purpose: "camera",
+          });
+          reply({ ok: true, name });
+          log(`camera capture → PC ${name}`);
+        } catch (e) {
+          reply({
+            error: String(e).slice(0, 160) || "camera capture failed",
+          });
+          log(`camera capture failed: ${String(e)}`);
+        } finally {
+          setCameraCapturePending(false);
+          setCameraCaptureReady(false);
         }
       },
       onPhotoFetch: async (fetch, from) => {
@@ -3815,6 +4015,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     scanOpen,
     setScanOpen,
     cameraPermission,
+    cameraCapturePending,
+    cameraCaptureReady,
+    approveCameraCapture: () => {
+      const pending = pendingCameraRef.current;
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      pendingCameraRef.current = null;
+      pending.resolve("approved");
+    },
+    declineCameraCapture: () => {
+      const pending = pendingCameraRef.current;
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      pendingCameraRef.current = null;
+      setCameraCapturePending(false);
+      setCameraCaptureReady(false);
+      pending.resolve("declined");
+    },
+    onCameraCaptureReady: () => {
+      /* CameraView mounted; capture loop waits on the ref. */
+    },
+    setCameraCaptureRef: (ref) => {
+      cameraCaptureRef.current = ref;
+    },
     mirrorNotifs,
     listenerGranted,
     imeReceive,

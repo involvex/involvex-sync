@@ -9,8 +9,6 @@ phone controls), KDE Connect power-user features second.
 
 ## Later
 
-- [ ] N2b. Camera photo / scan (B3 camera half)
-- [ ] B6. One-time location share
 - [ ] C1. Plugin / custom-command system
 - [ ] D2. Localisation (English + German)
 - [ ] D3. Accessibility & keyboard navigation pass
@@ -24,6 +22,9 @@ phone controls), KDE Connect power-user features second.
 
 ## Done
 
+- [x] N2b. Camera photo (per-request consent, `file_*` purpose `camera`;
+      document scan still out of scope)
+- [x] B6. One-time location share (foreground fix, fail-closed status)
 - [x] C2. Interactive remote terminal (PC → phone Termux PTY, LAN only,
       separate opt-in gates, native rebuild)
 - [x] Two-way folder sync with conflict copies (opt-in both sides, LAN only,

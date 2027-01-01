@@ -105,9 +105,17 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Scan the PC pairing QR code",
+          "cameraPermission": "Scan the PC pairing QR code and capture a photo when you approve a PC request",
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Share your current location with the paired PC when you allow it.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false
         }
       ],
       [

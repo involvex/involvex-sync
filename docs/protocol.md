@@ -38,7 +38,9 @@ Payload types: `share_url`, `clipboard_update`, `ping`, `pong`, `pair_ack`,
 `photo_fetch`, `photo_status`, `message_status`, `message_thread_request`,
 `message_thread`, `message_list_request`, `message_incoming`, `message_send`,
 `message_send_result`, `message_mms_fetch`, `call_status`, `call_state`,
-`call_history_request`, `call_history`, `call_dial`, `call_dial_result`.
+`call_history_request`, `call_history`, `call_dial`, `call_dial_result`,
+`location_request`, `location_share`, `location_status`, `camera_capture`,
+`camera_status`.
 
 Chunked files: soft cap 100 MiB, ~64 KiB decoded chunks, `sha256` on
 `file_done`. Legacy `file_transfer` remains for ≤2 MiB.
@@ -211,6 +213,27 @@ Text-sized and relay-safe.
 Photo bytes never get a new payload type. Thumbnails are capped at
 `MAX_PHOTO_THUMB_BYTES` (256 KiB). Full photos and backup copies follow the
 file LAN-only / relay rate policy. Large photos prefer LAN.
+
+`location_request`: PC → phone. `{ requestId }`. Honoured only when
+**Share location with PC** is on. One-shot foreground fix only — never
+continuous tracking, and SSID / Wi-Fi metadata stay omitted.
+
+`location_share`: phone → PC. `{ requestId, lat, lon, accuracyM?, timestampMs }`.
+Text-sized and relay-safe. Desktop opens an `https:` OpenStreetMap URL
+after the URL allowlist.
+
+`location_status`: phone → PC. `{ requestId, error }`. Sent when the
+toggle is off, permission is denied, or the fix fails. Receivers never
+treat silence as success.
+
+`camera_capture`: PC → phone. `{ requestId }`. Honoured only when
+**Allow camera capture from PC** is on. The phone shows a per-request
+consent prompt; timeout or decline fails closed.
+
+`camera_status`: phone → PC. `{ requestId, ok?, error?, name? }`. Bytes
+travel later on existing `file_*` frames with purpose `camera` and name
+`<requestId>.jpg`. Large captures prefer LAN. Document scan and front
+camera are out of scope.
 
 `message_thread_request`: PC → phone. `{ requestId, offset?, limit? }`. Limit
 is capped at `MAX_MESSAGE_THREAD_PAGE` (8). The phone answers only when

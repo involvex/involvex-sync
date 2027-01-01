@@ -39,6 +39,46 @@ pub struct ControlSnapshot {
     /// snapshot field cannot run `pwsh` through the loopback API.
     #[serde(default)]
     pub allow_remote_pwsh: bool,
+    #[serde(default)]
+    pub last_location: Option<ControlLocation>,
+    #[serde(default)]
+    pub last_camera: Option<ControlCamera>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlLocation {
+    #[serde(default)]
+    pub request_id: String,
+    #[serde(default)]
+    pub lat: Option<f64>,
+    #[serde(default)]
+    pub lon: Option<f64>,
+    #[serde(default)]
+    pub accuracy_m: Option<f64>,
+    #[serde(default)]
+    pub timestamp_ms: Option<i64>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub ts: i64,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlCamera {
+    #[serde(default)]
+    pub request_id: String,
+    #[serde(default)]
+    pub ok: Option<bool>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub ts: i64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -854,6 +894,30 @@ async fn handle(
         }
         ("POST", "/v1/escrcpy") | ("POST", "/escrcpy") => {
             let _ = app.emit("isync-escrcpy", true);
+            (202, "application/json", r#"{"ok":true}"#.into())
+        }
+        ("GET", "/v1/location") => {
+            let state = snap.lock().last_location.clone();
+            (
+                200,
+                "application/json",
+                serde_json::to_string(&state).unwrap_or_else(|_| "null".into()),
+            )
+        }
+        ("POST", "/v1/location") => {
+            let _ = app.emit("isync-location", true);
+            (202, "application/json", r#"{"ok":true}"#.into())
+        }
+        ("GET", "/v1/camera") => {
+            let state = snap.lock().last_camera.clone();
+            (
+                200,
+                "application/json",
+                serde_json::to_string(&state).unwrap_or_else(|_| "null".into()),
+            )
+        }
+        ("POST", "/v1/camera") => {
+            let _ = app.emit("isync-camera", true);
             (202, "application/json", r#"{"ok":true}"#.into())
         }
         ("GET", "/v1/ready") => {

@@ -100,6 +100,10 @@ export type DesktopSettings = {
   showPhoneCalls: boolean;
   /** Show the interactive phone Termux terminal tab. Default false. LAN only. */
   showPhoneTerminal: boolean;
+  /** Request a one-shot phone location. Default false. */
+  showPhoneLocation: boolean;
+  /** Request a consented phone still capture. Default false. */
+  showPhoneCamera: boolean;
 };
 
 export const RELAY_FILE_RATE_PRESETS: readonly number[] = [
@@ -145,6 +149,8 @@ const defaults: DesktopSettings = {
   showPhoneMessages: false,
   showPhoneCalls: false,
   showPhoneTerminal: false,
+  showPhoneLocation: false,
+  showPhoneCamera: false,
 };
 
 function parseTheme(value: unknown): ThemePreference {

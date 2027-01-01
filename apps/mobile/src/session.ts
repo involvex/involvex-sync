@@ -47,6 +47,9 @@ import {
   phoneQuickStateBody,
   photoListBody,
   photoStatusBody,
+  locationShareBody,
+  locationStatusBody,
+  cameraStatusBody,
   messageIncomingBody,
   messageSendResultBody,
   messageStatusBody,
@@ -65,11 +68,15 @@ import {
   sanitizePhoneQuickState,
   sanitizePhotoFetch,
   sanitizePhotoListRequest,
+  sanitizeLocationRequest,
+  sanitizeCameraCapture,
   type FileTransferPurpose,
   type FolderSyncMode,
   type FolderSyncStatusPayload,
   type PhotoFetchPayload,
   type PhotoListRequestPayload,
+  type LocationRequestPayload,
+  type CameraCapturePayload,
   type MessageListRequestPayload,
   type MessageMmsFetchPayload,
   type MessageSendPayload,
@@ -236,6 +243,14 @@ export type SessionHandlers = {
   ) => void | Promise<void>;
   onPhotoFetch?: (
     fetch: PhotoFetchPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onLocationRequest?: (
+    request: LocationRequestPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onCameraCapture?: (
+    request: CameraCapturePayload,
     from: string,
   ) => void | Promise<void>;
   onMessageThreadRequest?: (
@@ -1402,6 +1417,29 @@ export class MobileSession {
       case "photo_status":
         this.handlers.onLog(`recv ${payload.type}`);
         break;
+      case "location_request": {
+        const clean = sanitizeLocationRequest(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid location_request");
+          break;
+        }
+        await this.handlers.onLocationRequest?.(clean, body.from);
+        break;
+      }
+      case "camera_capture": {
+        const clean = sanitizeCameraCapture(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid camera_capture");
+          break;
+        }
+        await this.handlers.onCameraCapture?.(clean, body.from);
+        break;
+      }
+      case "location_share":
+      case "location_status":
+      case "camera_status":
+        this.handlers.onLog(`recv ${payload.type}`);
+        break;
       case "folder_sync_status": {
         const clean = sanitizeFolderSyncStatus(payload);
         if (!clean || !isFreshFolderSyncStatus(clean.ts)) {
@@ -2358,6 +2396,56 @@ export class MobileSession {
     });
     if (!body) return;
     this.broadcastFrame(body);
+  }
+
+  sendLocationShare(
+    share: {
+      requestId: string;
+      lat: number;
+      lon: number;
+      accuracyM?: number;
+      timestampMs: number;
+    },
+    toDeviceId?: string,
+  ): void {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("not connected");
+    const body = locationShareBody(this.local.deviceId, share, targetId);
+    if (!body) throw new Error("invalid location share");
+    if (!this.sendFrameTo(targetId, body)) {
+      throw new Error("location peer offline");
+    }
+  }
+
+  sendLocationStatus(
+    status: { requestId: string; error: string },
+    toDeviceId?: string,
+  ): void {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("not connected");
+    const body = locationStatusBody(this.local.deviceId, status, targetId);
+    if (!body) throw new Error("invalid location status");
+    if (!this.sendFrameTo(targetId, body)) {
+      throw new Error("location peer offline");
+    }
+  }
+
+  sendCameraStatus(
+    status: {
+      requestId: string;
+      ok?: boolean;
+      error?: string;
+      name?: string;
+    },
+    toDeviceId?: string,
+  ): void {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("not connected");
+    const body = cameraStatusBody(this.local.deviceId, status, targetId);
+    if (!body) throw new Error("invalid camera status");
+    if (!this.sendFrameTo(targetId, body)) {
+      throw new Error("camera peer offline");
+    }
   }
 
   sendPhotoStatus(status: {

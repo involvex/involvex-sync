@@ -57,7 +57,7 @@ Usage:
 Global flags:
   --json                       Machine-readable JSON for status / peers /
                                notes list / clipboard history / media / phone /
-                               messages / calls / doctor
+                               messages / calls / location / camera / doctor
 
 Commands:
   isync status                 Desktop + peer status
@@ -91,6 +91,8 @@ Commands:
   isync phone ringer silent|vibrate|normal
   isync phone volume <0-100>|up|down
   isync phone brightness <0-100>
+  isync location               Request a one-shot phone location
+  isync camera                 Request a consented phone still capture
   isync keyboard type [text]   Type text on the phone (IME or a11y)
   isync keyboard key <id>      Send a key (enter, backspace, tab, …)
   isync screenshot             ADB screencap → PC clipboard
@@ -99,7 +101,7 @@ Commands:
   isync completions powershell|pwsh|bash|zsh
                                Print a shell completion script
 
-Requires the desktop app running for share / push / find / speak / media / messages / calls / call / phone / keyboard / screenshot /
+Requires the desktop app running for share / push / find / speak / media / messages / calls / call / phone / location / camera / keyboard / screenshot /
 mirror / escrcpy / peers / notes / file / remote / status / doctor.
 completions prints a script and does not need the desktop app.
 `);
@@ -578,6 +580,77 @@ async function main(): Promise<void> {
     }
     console.log(`phone ${action} sent`);
     return;
+  }
+
+  if (cmd === "location" || cmd === "camera") {
+    await requireDesktop();
+    const before = await control("GET", `/v1/${cmd}`);
+    let beforeId = "";
+    try {
+      beforeId =
+        (JSON.parse(before.text) as { requestId?: string } | null)?.requestId ??
+        "";
+    } catch {
+      beforeId = "";
+    }
+    const post = await control("POST", `/v1/${cmd}`, "");
+    if (post.status >= 400) {
+      console.error(post.text);
+      process.exit(1);
+    }
+    const deadline = Date.now() + (cmd === "camera" ? 50_000 : 25_000);
+    let lastText = "";
+    while (Date.now() < deadline) {
+      const got = await control("GET", `/v1/${cmd}`);
+      lastText = got.text;
+      if (got.status >= 400) {
+        console.error(got.text);
+        process.exit(1);
+      }
+      try {
+        const parsed = JSON.parse(got.text) as {
+          requestId?: string;
+          error?: string;
+          lat?: number;
+          lon?: number;
+          ok?: boolean;
+          path?: string;
+          ts?: number;
+        } | null;
+        const fresh = Boolean(
+          parsed?.requestId && parsed.requestId !== beforeId,
+        );
+        if (parsed?.error && (fresh || /is off/i.test(parsed.error))) {
+          if (json) {
+            console.log(got.text);
+          } else {
+            console.error(parsed.error);
+          }
+          process.exit(1);
+        }
+        const ready =
+          cmd === "location"
+            ? parsed?.lat != null && parsed?.lon != null
+            : Boolean(parsed?.ok || parsed?.path);
+        if (fresh && ready) {
+          if (json) {
+            console.log(got.text);
+            return;
+          }
+          if (cmd === "location") {
+            console.log(`${parsed?.lat}, ${parsed?.lon}`);
+          } else {
+            console.log(parsed?.path ?? "camera capture sent");
+          }
+          return;
+        }
+      } catch {
+        /* keep polling */
+      }
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    console.error(lastText || `${cmd} timed out`);
+    process.exit(1);
   }
 
   if (cmd === "speak") {

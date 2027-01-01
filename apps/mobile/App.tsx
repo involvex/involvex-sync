@@ -34,6 +34,12 @@ function AppShell() {
     cameraPermission,
     onScanPayload,
     hydrated,
+    cameraCapturePending,
+    cameraCaptureReady,
+    approveCameraCapture,
+    declineCameraCapture,
+    onCameraCaptureReady,
+    setCameraCaptureRef,
   } = useSession();
   const [fontsLoaded, fontError] = useFonts({
     Outfit_600SemiBold,
@@ -77,6 +83,54 @@ function AppShell() {
             <Text style={styles.btnText}>Dismiss</Text>
           </Pressable>
         </View>
+      </Modal>
+      <Modal
+        visible={cameraCapturePending}
+        animationType="slide"
+        transparent={false}
+      >
+        <SafeAreaView style={styles.scanRoot}>
+          <Text style={styles.h2}>PC requested a photo</Text>
+          <Text style={styles.muted}>
+            Approve to take one still with the rear camera. Nothing is captured
+            until you allow it.
+          </Text>
+          {cameraCaptureReady && cameraPermission?.granted ? (
+            <CameraView
+              ref={(node) => {
+                setCameraCaptureRef(
+                  node
+                    ? {
+                        takePictureAsync: async (opts) => {
+                          const shot = await node.takePictureAsync(opts ?? {});
+                          if (!shot?.uri)
+                            throw new Error("camera returned no image");
+                          return { uri: shot.uri };
+                        },
+                      }
+                    : null,
+                );
+              }}
+              style={styles.scanCamera}
+              facing="back"
+              onCameraReady={() => onCameraCaptureReady()}
+            />
+          ) : (
+            <View style={styles.row}>
+              <Pressable style={styles.btn} onPress={approveCameraCapture}>
+                <Text style={styles.btnText}>Allow photo</Text>
+              </Pressable>
+              <Pressable style={styles.btnGhost} onPress={declineCameraCapture}>
+                <Text style={styles.btnGhostText}>Decline</Text>
+              </Pressable>
+            </View>
+          )}
+          {cameraCaptureReady ? (
+            <Pressable style={styles.btnGhost} onPress={declineCameraCapture}>
+              <Text style={styles.btnGhostText}>Cancel</Text>
+            </Pressable>
+          ) : null}
+        </SafeAreaView>
       </Modal>
       <Modal visible={scanOpen} animationType="slide" transparent={false}>
         <SafeAreaView style={styles.scanRoot}>

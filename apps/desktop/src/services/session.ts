@@ -18,6 +18,9 @@ import {
   type PhotoFetchKind,
   type PhotoListPayload,
   type PhotoStatusPayload,
+  type LocationSharePayload,
+  type LocationStatusPayload,
+  type CameraStatusPayload,
   type MessageIncomingPayload,
   type MessageSendResultPayload,
   type MessageStatusPayload,
@@ -79,6 +82,11 @@ import {
   speakTextBody,
   photoFetchBody,
   photoListRequestBody,
+  locationRequestBody,
+  cameraCaptureBody,
+  sanitizeLocationShare,
+  sanitizeLocationStatus,
+  sanitizeCameraStatus,
   sanitizePhotoList,
   sanitizePhotoStatus,
   messageListRequestBody,
@@ -213,6 +221,18 @@ export type SessionHandlers = {
   onPhotoList?: (list: PhotoListPayload, from: string) => void | Promise<void>;
   onPhotoStatus?: (
     status: PhotoStatusPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onLocationShare?: (
+    share: LocationSharePayload,
+    from: string,
+  ) => void | Promise<void>;
+  onLocationStatus?: (
+    status: LocationStatusPayload,
+    from: string,
+  ) => void | Promise<void>;
+  onCameraStatus?: (
+    status: CameraStatusPayload,
     from: string,
   ) => void | Promise<void>;
   onMessageThread?: (
@@ -1385,8 +1405,37 @@ export class SyncSession {
       }
       case "photo_list_request":
       case "photo_fetch":
+      case "location_request":
+      case "camera_capture":
         this.handlers.onLog(`drop: ${payload.type} is phone-only`);
         break;
+      case "location_share": {
+        const clean = sanitizeLocationShare(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid location_share");
+          break;
+        }
+        await this.handlers.onLocationShare?.(clean, body.from);
+        break;
+      }
+      case "location_status": {
+        const clean = sanitizeLocationStatus(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid location_status");
+          break;
+        }
+        await this.handlers.onLocationStatus?.(clean, body.from);
+        break;
+      }
+      case "camera_status": {
+        const clean = sanitizeCameraStatus(payload);
+        if (!clean) {
+          this.handlers.onLog("drop: invalid camera_status");
+          break;
+        }
+        await this.handlers.onCameraStatus?.(clean, body.from);
+        break;
+      }
       case "message_thread": {
         const clean = sanitizeMessageThread(payload);
         if (!clean) {
@@ -1975,6 +2024,32 @@ export class SyncSession {
       targetId,
     );
     if (!body) throw new Error("empty notification dismiss");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  async sendLocationRequest(
+    request: { requestId: string },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = locationRequestBody(this.local.deviceId, request, targetId);
+    if (!body) throw new Error("invalid location request");
+    await this.sendEncryptedTo(targetId, peer, body);
+  }
+
+  async sendCameraCapture(
+    request: { requestId: string },
+    toDeviceId?: string,
+  ): Promise<void> {
+    const targetId = toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("no peer paired");
+    const peer = this.peerMap.get(targetId);
+    if (!peer) throw new Error("unknown peer");
+    const body = cameraCaptureBody(this.local.deviceId, request, targetId);
+    if (!body) throw new Error("invalid camera capture");
     await this.sendEncryptedTo(targetId, peer, body);
   }
 

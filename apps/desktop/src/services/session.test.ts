@@ -171,6 +171,14 @@ function harness(
       from: string,
     ) => void;
     onCallState: (state: { state: string }, from: string) => void;
+    onLocationShare: (
+      share: { requestId: string; lat: number },
+      from: string,
+    ) => void;
+    onLocationStatus: (
+      status: { requestId: string; error: string },
+      from: string,
+    ) => void;
   }>,
 ) {
   const logs: string[] = [];
@@ -201,6 +209,12 @@ function harness(
       : {}),
     ...(extras?.onCallHistory ? { onCallHistory: extras.onCallHistory } : {}),
     ...(extras?.onCallState ? { onCallState: extras.onCallState } : {}),
+    ...(extras?.onLocationShare
+      ? { onLocationShare: extras.onLocationShare }
+      : {}),
+    ...(extras?.onLocationStatus
+      ? { onLocationStatus: extras.onLocationStatus }
+      : {}),
   });
   return { session, logs, clips, desk };
 }
@@ -1645,6 +1659,91 @@ describe("photo list payloads", () => {
       4,
     );
     expect(lists).toEqual([{ requestId: "req-1", total: 1 }]);
+  });
+});
+
+describe("sensor payloads", () => {
+  test("sends location_request and forwards a sanitized location_share", async () => {
+    const shares: Array<{ requestId: string; lat: number }> = [];
+    const { session, desk } = harness({
+      onLocationShare: (share) => {
+        shares.push({ requestId: share.requestId, lat: share.lat });
+      },
+    });
+    const phone = generateDeviceKeys();
+    session.setPeers([peer(phone, "Phone")]);
+    session.setActivePeer(phone.deviceId);
+    await identifyOn(session, phone, desk, 4);
+    await session.sendLocationRequest({ requestId: "loc-1" }, phone.deviceId);
+    expect(sent).toHaveLength(1);
+    const outbound = parseFrame(sent[0]?.message ?? "");
+    expect(outbound).not.toBeNull();
+    if (!outbound) return;
+    const openedOut = decryptFrame(outbound, phone, peerKeys(desk));
+    expect(openedOut.ok).toBe(true);
+    if (!openedOut.ok) return;
+    expect(openedOut.body.payload).toMatchObject({
+      type: "location_request",
+      requestId: "loc-1",
+    });
+
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "share-1",
+            from: phone.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "location_share",
+              requestId: "loc-1",
+              lat: 52.5,
+              lon: 13.4,
+              timestampMs: Date.now(),
+            },
+          },
+          phone,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(shares).toEqual([{ requestId: "loc-1", lat: 52.5 }]);
+  });
+
+  test("forwards a fail-closed location_status", async () => {
+    const errors: string[] = [];
+    const { session, desk } = harness({
+      onLocationStatus: (status) => {
+        errors.push(status.error);
+      },
+    });
+    const phone = generateDeviceKeys();
+    session.setPeers([peer(phone, "Phone")]);
+    session.setActivePeer(phone.deviceId);
+    await identifyOn(session, phone, desk, 4);
+    await session.handleIncomingRaw(
+      serializeFrame(
+        encryptFrame(
+          {
+            v: 1,
+            id: "st-1",
+            from: phone.deviceId,
+            ts: Date.now(),
+            payload: {
+              type: "location_status",
+              requestId: "loc-2",
+              error: "location sharing disabled",
+            },
+          },
+          phone,
+          peerKeys(desk),
+        ),
+      ),
+      4,
+    );
+    expect(errors).toEqual(["location sharing disabled"]);
   });
 });
 

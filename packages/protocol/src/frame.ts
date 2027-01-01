@@ -60,6 +60,11 @@ import {
   sanitizePhotoList,
   sanitizePhotoListRequest,
   sanitizePhotoStatus,
+  sanitizeLocationRequest,
+  sanitizeLocationShare,
+  sanitizeLocationStatus,
+  sanitizeCameraCapture,
+  sanitizeCameraStatus,
   sanitizeMessageIncoming,
   sanitizeMessageListRequest,
   sanitizeMessageSend,
@@ -1292,4 +1297,65 @@ export function phoneQuickStateBody(
   const clean = sanitizePhoneQuickState(state);
   if (!clean) return null;
   return createMessageBody(from, { type: "phone_quick_state", ...clean }, to);
+}
+
+export function locationRequestBody(
+  from: string,
+  request: { requestId: string },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeLocationRequest(request);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function locationShareBody(
+  from: string,
+  share: {
+    requestId: string;
+    lat: number;
+    lon: number;
+    accuracyM?: number;
+    timestampMs: number;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeLocationShare(share);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function locationStatusBody(
+  from: string,
+  status: { requestId: string; error: string },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeLocationStatus(status);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function cameraCaptureBody(
+  from: string,
+  request: { requestId: string },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeCameraCapture(request);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
+}
+
+export function cameraStatusBody(
+  from: string,
+  status: {
+    requestId: string;
+    ok?: boolean;
+    error?: string;
+    name?: string;
+  },
+  to?: string,
+): MessageBody | null {
+  const clean = sanitizeCameraStatus(status);
+  if (!clean) return null;
+  return createMessageBody(from, clean, to);
 }
