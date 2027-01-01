@@ -584,6 +584,15 @@ async function main(): Promise<void> {
 
   if (cmd === "location" || cmd === "camera") {
     await requireDesktop();
+    const before = await control("GET", `/v1/${cmd}`);
+    let beforeId = "";
+    try {
+      beforeId =
+        (JSON.parse(before.text) as { requestId?: string } | null)?.requestId ??
+        "";
+    } catch {
+      beforeId = "";
+    }
     const post = await control("POST", `/v1/${cmd}`, "");
     if (post.status >= 400) {
       console.error(post.text);
@@ -600,6 +609,7 @@ async function main(): Promise<void> {
       }
       try {
         const parsed = JSON.parse(got.text) as {
+          requestId?: string;
           error?: string;
           lat?: number;
           lon?: number;
@@ -607,7 +617,10 @@ async function main(): Promise<void> {
           path?: string;
           ts?: number;
         } | null;
-        if (parsed?.error) {
+        const fresh = Boolean(
+          parsed?.requestId && parsed.requestId !== beforeId,
+        );
+        if (parsed?.error && (fresh || /is off/i.test(parsed.error))) {
           if (json) {
             console.log(got.text);
           } else {
@@ -619,7 +632,7 @@ async function main(): Promise<void> {
           cmd === "location"
             ? parsed?.lat != null && parsed?.lon != null
             : Boolean(parsed?.ok || parsed?.path);
-        if (ready) {
+        if (fresh && ready) {
           if (json) {
             console.log(got.text);
             return;

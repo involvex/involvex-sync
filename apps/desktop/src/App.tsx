@@ -951,6 +951,12 @@ export default function App() {
       },
       onLocationShare: (share) => {
         if (!settingsRef.current.showPhoneLocation) return;
+        if (
+          lastLocationRef.current?.requestId &&
+          share.requestId !== lastLocationRef.current.requestId
+        ) {
+          return;
+        }
         const next = {
           requestId: share.requestId,
           lat: share.lat,
@@ -966,6 +972,12 @@ export default function App() {
         toast("Phone location received", "ok");
       },
       onLocationStatus: (status) => {
+        if (
+          lastLocationRef.current?.requestId &&
+          status.requestId !== lastLocationRef.current.requestId
+        ) {
+          return;
+        }
         const next = {
           requestId: status.requestId,
           error: status.error,
@@ -978,6 +990,12 @@ export default function App() {
         toast(status.error, "err");
       },
       onCameraStatus: (status) => {
+        if (
+          lastCameraRef.current?.requestId &&
+          status.requestId !== lastCameraRef.current.requestId
+        ) {
+          return;
+        }
         const next = {
           requestId: status.requestId,
           ok: status.ok,
@@ -1271,8 +1289,16 @@ export default function App() {
             return;
           }
           if (file.purpose === "camera") {
+            const requestId = file.name.replace(/\.jpg$/i, "");
+            if (
+              lastCameraRef.current?.requestId &&
+              requestId !== lastCameraRef.current.requestId
+            ) {
+              log(`camera capture ignored (stale ${requestId})`);
+              return;
+            }
             const next = {
-              requestId: file.name.replace(/\.jpg$/i, ""),
+              requestId,
               ok: true,
               name: file.name,
               path,

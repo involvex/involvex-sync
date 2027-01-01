@@ -54,6 +54,8 @@ const STATUS = {
 
 function startStub(opts?: { allowPwsh?: boolean }) {
   const allowPwsh = opts?.allowPwsh ?? false;
+  let locationGets = 0;
+  let cameraGets = 0;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -89,6 +91,15 @@ function startStub(opts?: { allowPwsh?: boolean }) {
         return Response.json({ ok: true }, { status: 202 });
       }
       if (req.method === "GET" && url.pathname === "/v1/location") {
+        locationGets += 1;
+        if (locationGets === 1) {
+          return Response.json({
+            requestId: "old-loc",
+            lat: 1,
+            lon: 2,
+            ts: 1,
+          });
+        }
         return Response.json({
           requestId: "loc1",
           lat: 52.52,
@@ -100,6 +111,15 @@ function startStub(opts?: { allowPwsh?: boolean }) {
         return Response.json({ ok: true }, { status: 202 });
       }
       if (req.method === "GET" && url.pathname === "/v1/camera") {
+        cameraGets += 1;
+        if (cameraGets === 1) {
+          return Response.json({
+            requestId: "old-cam",
+            ok: true,
+            path: "C:\\\\incoming\\\\old.jpg",
+            ts: 1,
+          });
+        }
         return Response.json({
           requestId: "cam1",
           ok: true,
