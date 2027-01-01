@@ -165,6 +165,22 @@ InVx Termux package: `com.involvex.termux_app`.
   (`purpose: "mms"`, path `mms/<messageId>/<name>`). Large attachments
   prefer LAN. Native rebuild required.
 
+## One-shot location and camera
+
+- Opt-in on both sides (default off). Phone: **Share location with PC** and
+  **Allow camera capture from PC**. Desktop: **Show phone location** and
+  **Show phone camera**.
+- Location is a single foreground fix (`location_request` → `location_share`
+  or fail-closed `location_status`). No continuous tracking, no SSID.
+  Desktop opens an `https:` OpenStreetMap link through the URL allowlist.
+  Location payloads are text-sized and may use the relay.
+- Camera capture shows a per-request consent prompt on the phone. Decline,
+  timeout, toggle-off, or missing permission reply `camera_status` with an
+  error. Bytes travel on existing `file_*` frames with purpose `camera` and
+  prefer LAN. Document scan and front camera are out of scope.
+- Native rebuild required after adding `expo-location` / camera permission
+  copy. `isync location` and `isync camera` poll the loopback snapshot.
+
 ## Photos browser and backup
 
 - Opt-in on both sides (default off). Phone: **Share photos with PC** and

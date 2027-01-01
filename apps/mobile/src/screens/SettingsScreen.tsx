@@ -1,5 +1,7 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
+import { useCameraPermissions } from "expo-camera";
 import Constants from "expo-constants";
+import * as Location from "expo-location";
 import { useEffect, useState } from "react";
 import { Linking, Pressable, Text, TextInput, View } from "react-native";
 import {
@@ -87,6 +89,7 @@ export function SettingsScreen({ onBack }: Props) {
   const { colors, preference, setPreference } = useTheme();
   const styles = makeStyles(colors);
   const { onFocus: scrollOnFocus } = useScrollInputOnFocus();
+  const [, requestCameraPermission] = useCameraPermissions();
   const {
     appSettings,
     setAppSettings,
@@ -605,6 +608,68 @@ export function SettingsScreen({ onBack }: Props) {
               </Text>
             </Pressable>
           ) : null}
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Share location with PC</Text>
+              <Text style={styles.mono}>
+                One-shot current location only. Never tracks continuously.
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.allowLocationShare}
+              accessibilityLabel="Share location with PC"
+              onValueChange={(next) => {
+                void (async () => {
+                  if (next) {
+                    const perm =
+                      await Location.requestForegroundPermissionsAsync();
+                    if (!perm.granted) {
+                      log(
+                        "location permission denied — enable location in system settings",
+                      );
+                      return;
+                    }
+                  }
+                  const saved = await saveAppSettings({
+                    allowLocationShare: next,
+                  });
+                  setAppSettings(saved);
+                  log(next ? "location share on" : "location share off");
+                })();
+              }}
+            />
+          </View>
+          <View style={styles.settingRow}>
+            <View style={styles.settingCopy}>
+              <Text style={styles.body}>Allow camera capture from PC</Text>
+              <Text style={styles.mono}>
+                Each PC request asks you to approve a still photo. Document scan
+                is not included.
+              </Text>
+            </View>
+            <PillSwitch
+              value={appSettings.allowCameraCapture}
+              accessibilityLabel="Allow camera capture from PC"
+              onValueChange={(next) => {
+                void (async () => {
+                  if (next) {
+                    const perm = await requestCameraPermission();
+                    if (!perm?.granted) {
+                      log(
+                        "camera permission denied — enable camera in system settings",
+                      );
+                      return;
+                    }
+                  }
+                  const saved = await saveAppSettings({
+                    allowCameraCapture: next,
+                  });
+                  setAppSettings(saved);
+                  log(next ? "camera capture on" : "camera capture off");
+                })();
+              }}
+            />
+          </View>
           {appSettings.phoneQuickControlsEnabled && !writeSettingsGranted ? (
             <Pressable
               style={styles.linkBtn}

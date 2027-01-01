@@ -14,10 +14,10 @@ isync status
 
 ## Global flags
 
-| Flag                   | Meaning                                                                                                                                                                                                                                       |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--json`               | Machine-readable JSON for `status`, `doctor`, `peers`, `notes list`, `clipboard history`, `media`, `phone`, `messages`, `calls`. It may appear **anywhere** in the command line (`isync --json peers` and `isync peers --json` are the same). |
-| `--help`, `-h`, `help` | Print usage and exit 0. Bare `isync` prints usage and exits 1.                                                                                                                                                                                |
+| Flag                   | Meaning                                                                                                                                                                                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--json`               | Machine-readable JSON for `status`, `doctor`, `peers`, `notes list`, `clipboard history`, `media`, `phone`, `messages`, `calls`, `location`, `camera`. It may appear **anywhere** in the command line (`isync --json peers` and `isync peers --json` are the same). |
+| `--help`, `-h`, `help` | Print usage and exit 0. Bare `isync` prints usage and exits 1.                                                                                                                                                                                                      |
 
 Exit codes: `0` success · `1` usage error or a failed request · `2` desktop
 app not reachable on `127.0.0.1:17392` (start involvex Sync first).
@@ -107,6 +107,10 @@ isync phone dnd on|off
 isync phone ringer silent|vibrate|normal
 isync phone volume <0-100>|up|down
 isync phone brightness <0-100>
+isync location                          # one-shot phone location (opt-in both sides)
+isync --json location
+isync camera                            # consented still capture; prefers LAN
+isync --json camera
 ```
 
 These buttons fail closed: without the matching phone opt-in (and Android

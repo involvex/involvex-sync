@@ -74,6 +74,8 @@ bun run isync -- calls
 bun run isync -- call 5550100
 bun run isync -- phone
 bun run isync -- phone torch toggle
+bun run isync -- location
+bun run isync -- camera
 bun run isync -- show
 bun run isync -- keyboard type "hello"
 bun run isync -- keyboard key enter
@@ -202,6 +204,8 @@ See [`ROADMAP.md`](ROADMAP.md). Feature catalogue: [`suggestions.md`](suggestion
 - Messages inbox (`message_thread` / `message_incoming` / `message_send`) is SMS/MMS via `invx-sms` (`READ_SMS` / `SEND_SMS`). MMS attachment bytes ride existing `file_*` frames with purpose `mms`. Phone **Share messages with PC** and desktop **Show phone messages** are separate opt-ins. Chat apps use notification reply only — never read WhatsApp/Telegram/Signal databases. Denied SMS permission degrades to the notification inbox. Native rebuild required.
 - Calls v1 (`call_state` / `call_history` / `call_dial`) is opt-in via `invx-calls` (`READ_PHONE_STATE` / `READ_CALL_LOG` / `CALL_PHONE`). Phone **Share calls with PC** and desktop **Show phone calls** are separate opt-ins. Answer/decline needs the default-dialer role and is not implemented. No call audio. Denied CallLog hides history. Native rebuild required.
 - Interactive remote terminal (`terminal_open` / `data` / `resize` / `close`) is PC→phone Termux only, LAN-only on both session layers, gated by phone **Allow remote terminal** and desktop **Show phone terminal** (separate from one-shot `remote_command`). The PTY daemon is python3 on Termux stdin via RUN_COMMAND, loopback `127.0.0.1:17394`. Native rebuild required.
+- One-shot location (`location_request` / `location_share` / `location_status`) is foreground-only, never continuous, and omits SSID. Phone **Share location with PC** and desktop **Show phone location** are separate opt-ins. Fail-closed status on toggle/permission/fix errors. Native rebuild required (`expo-location`).
+- Camera capture (`camera_capture` / `camera_status`) needs phone **Allow camera capture from PC**, desktop **Show phone camera**, and a per-request consent prompt. Bytes ride existing `file_*` with purpose `camera`. Timeout/decline fail closed. Native rebuild required.
 
 ### Sources used
 

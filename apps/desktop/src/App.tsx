@@ -24,6 +24,7 @@ import {
   type PhotoAlbumRef,
   type PhotoItemRef,
   type PhotoStatusPayload,
+  locationMapUrl,
   type MessageItemRef,
   type MessageStatusPayload,
   type CallLogRef,
@@ -445,6 +446,26 @@ export default function App() {
   const [activePhoneQuick, setActivePhoneQuick] =
     useState<PhoneQuickStateFields | null>(null);
   const [phoneQuickEpoch, setPhoneQuickEpoch] = useState(0);
+  const [lastLocation, setLastLocation] = useState<{
+    requestId: string;
+    lat?: number;
+    lon?: number;
+    accuracyM?: number;
+    timestampMs?: number;
+    error?: string;
+    ts: number;
+  } | null>(null);
+  const [lastCamera, setLastCamera] = useState<{
+    requestId: string;
+    ok?: boolean;
+    error?: string;
+    name?: string;
+    path?: string;
+    ts: number;
+  } | null>(null);
+  const [sensorEpoch, setSensorEpoch] = useState(0);
+  const lastLocationRef = useRef(lastLocation);
+  const lastCameraRef = useRef(lastCamera);
   const [photoAlbums, setPhotoAlbums] = useState<PhotoAlbumRef[]>([]);
   const [photoItems, setPhotoItems] = useState<PhotoItemRef[]>([]);
   const [photoAlbumId, setPhotoAlbumId] = useState("");
@@ -606,6 +627,8 @@ export default function App() {
   );
 
   const sessionRef = useRef<SyncSession | null>(null);
+  const requestLocationRef = useRef<() => Promise<void>>(async () => {});
+  const requestCameraRef = useRef<() => Promise<void>>(async () => {});
   const terminalSinkRef = useRef<TerminalSink | null>(null);
   const peersRef = useRef<StoredPeer[]>([]);
   peersRef.current = peers;
@@ -926,6 +949,53 @@ export default function App() {
       onPhotoStatus: (status) => {
         setPhotoStatus(status);
       },
+      onLocationShare: (share) => {
+        if (!settingsRef.current.showPhoneLocation) return;
+        const next = {
+          requestId: share.requestId,
+          lat: share.lat,
+          lon: share.lon,
+          accuracyM: share.accuracyM,
+          timestampMs: share.timestampMs,
+          ts: Date.now(),
+        };
+        lastLocationRef.current = next;
+        setLastLocation(next);
+        setSensorEpoch((n) => n + 1);
+        log(`location ${share.lat.toFixed(5)}, ${share.lon.toFixed(5)}`);
+        toast("Phone location received", "ok");
+      },
+      onLocationStatus: (status) => {
+        const next = {
+          requestId: status.requestId,
+          error: status.error,
+          ts: Date.now(),
+        };
+        lastLocationRef.current = next;
+        setLastLocation(next);
+        setSensorEpoch((n) => n + 1);
+        log(`location failed: ${status.error}`);
+        toast(status.error, "err");
+      },
+      onCameraStatus: (status) => {
+        const next = {
+          requestId: status.requestId,
+          ok: status.ok,
+          error: status.error,
+          name: status.name,
+          path: lastCameraRef.current?.path,
+          ts: Date.now(),
+        };
+        lastCameraRef.current = next;
+        setLastCamera(next);
+        setSensorEpoch((n) => n + 1);
+        if (status.error) {
+          log(`camera failed: ${status.error}`);
+          toast(status.error, "err");
+        } else if (status.ok) {
+          log(`camera capture ${status.name ?? status.requestId}`);
+        }
+      },
       onMessageStatus: (status) => {
         setMessageStatus(status);
       },
@@ -1197,6 +1267,21 @@ export default function App() {
           }
           if (file.purpose === "mms") {
             log(`mms attachment → ${path}`);
+            toast(`Saved ${file.name}`, "ok");
+            return;
+          }
+          if (file.purpose === "camera") {
+            const next = {
+              requestId: file.name.replace(/\.jpg$/i, ""),
+              ok: true,
+              name: file.name,
+              path,
+              ts: Date.now(),
+            };
+            lastCameraRef.current = next;
+            setLastCamera(next);
+            setSensorEpoch((n) => n + 1);
+            log(`camera capture → ${path}`);
             toast(`Saved ${file.name}`, "ok");
             return;
           }
@@ -2019,6 +2104,16 @@ export default function App() {
         }),
       );
       unsubs.push(
+        await listen("isync-location", () => {
+          void requestLocationRef.current();
+        }),
+      );
+      unsubs.push(
+        await listen("isync-camera", () => {
+          void requestCameraRef.current();
+        }),
+      );
+      unsubs.push(
         await listen<string>("isync-phone", (e) => {
           const raw = (e.payload || "").trim();
           let action = "";
@@ -2447,6 +2542,20 @@ export default function App() {
             kind: row.kind,
           }))
         : [],
+      lastLocation: settings.showPhoneLocation
+        ? lastLocationRef.current
+        : {
+            requestId: lastLocationRef.current?.requestId ?? "",
+            error: "show phone location is off",
+            ts: lastLocationRef.current?.ts ?? 0,
+          },
+      lastCamera: settings.showPhoneCamera
+        ? lastCameraRef.current
+        : {
+            requestId: lastCameraRef.current?.requestId ?? "",
+            error: "show phone camera is off",
+            ts: lastCameraRef.current?.ts ?? 0,
+          },
       phoneQuickState: (() => {
         if (!activePeerId) return null;
         const reading = s?.phoneQuickStateFor(activePeerId);
@@ -2499,6 +2608,11 @@ export default function App() {
     deviceStatusEpoch,
     mediaEpoch,
     phoneQuickEpoch,
+    sensorEpoch,
+    lastLocation,
+    lastCamera,
+    settings.showPhoneLocation,
+    settings.showPhoneCamera,
     settings.showPhoneMedia,
     settings.showPhoneMessages,
     settings.showPhoneCalls,
@@ -3738,6 +3852,88 @@ export default function App() {
       timerRef.current = null;
       void onPhoneControl(action, percent);
     }, 180);
+  }
+
+  requestLocationRef.current = onRequestLocation;
+  requestCameraRef.current = onRequestCamera;
+
+  async function onRequestLocation(): Promise<void> {
+    if (!settings.showPhoneLocation) {
+      toast("Turn on Show phone location in Settings", "err");
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    const requestId = `loc${Date.now().toString(16)}`.slice(0, 32);
+    const pending = { requestId, ts: Date.now() };
+    lastLocationRef.current = pending;
+    setLastLocation(pending);
+    setSensorEpoch((n) => n + 1);
+    try {
+      await session.sendLocationRequest({ requestId });
+      log("location request → phone");
+    } catch (e) {
+      const next = {
+        requestId,
+        error: String(e),
+        ts: Date.now(),
+      };
+      lastLocationRef.current = next;
+      setLastLocation(next);
+      setSensorEpoch((n) => n + 1);
+      log(`location request: ${String(e)}`);
+      toast("Location request failed", "err");
+    }
+  }
+
+  async function onOpenLocationMap(): Promise<void> {
+    const reading = lastLocationRef.current;
+    if (reading?.lat == null || reading.lon == null) return;
+    const raw = locationMapUrl(reading.lat, reading.lon);
+    const url = parseAllowedUrl(raw);
+    if (!url) {
+      toast("Map URL rejected", "err");
+      return;
+    }
+    try {
+      await invoke("open_allowed_url", { url });
+    } catch (e) {
+      log(`open map: ${String(e)}`);
+      toast("Could not open map", "err");
+    }
+  }
+
+  async function onRequestCamera(): Promise<void> {
+    if (!settings.showPhoneCamera) {
+      toast("Turn on Show phone camera in Settings", "err");
+      return;
+    }
+    if (!session || (!live && !relayEnabled)) {
+      toast("Phone not connected", "err");
+      return;
+    }
+    const requestId = `cam${Date.now().toString(16)}`.slice(0, 32);
+    const pending = { requestId, ts: Date.now() };
+    lastCameraRef.current = pending;
+    setLastCamera(pending);
+    setSensorEpoch((n) => n + 1);
+    try {
+      await session.sendCameraCapture({ requestId });
+      log("camera capture → phone (prefers LAN)");
+    } catch (e) {
+      const next = {
+        requestId,
+        error: String(e),
+        ts: Date.now(),
+      };
+      lastCameraRef.current = next;
+      setLastCamera(next);
+      setSensorEpoch((n) => n + 1);
+      log(`camera request: ${String(e)}`);
+      toast("Camera request failed", "err");
+    }
   }
 
   async function onMediaControl(action: MediaControlAction): Promise<void> {
@@ -5248,6 +5444,97 @@ export default function App() {
                   }}
                 />
               </label>
+            </article>
+
+            <article className="card">
+              <div className="card-header">
+                <h2>Phone location</h2>
+              </div>
+              <p className="hint">
+                One-shot current location. Needs Share location with PC on the
+                phone. Never tracks continuously.
+              </p>
+              {!settings.showPhoneLocation ? (
+                <p className="hint">
+                  Turn on Show phone location in Settings to request a fix.
+                </p>
+              ) : (
+                <>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="ghost"
+                      disabled={!live && !relayEnabled}
+                      onClick={() => void onRequestLocation()}
+                    >
+                      Request location
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      disabled={
+                        lastLocation?.lat == null || lastLocation.lon == null
+                      }
+                      onClick={() => void onOpenLocationMap()}
+                    >
+                      Open map
+                    </button>
+                  </div>
+                  {lastLocation?.error ? (
+                    <p className="hint">{lastLocation.error}</p>
+                  ) : lastLocation?.lat != null && lastLocation.lon != null ? (
+                    <p>
+                      {lastLocation.lat.toFixed(5)},{" "}
+                      {lastLocation.lon.toFixed(5)}
+                      {lastLocation.accuracyM != null
+                        ? ` · ±${Math.round(lastLocation.accuracyM)} m`
+                        : ""}
+                    </p>
+                  ) : (
+                    <p className="hint">No location yet.</p>
+                  )}
+                </>
+              )}
+            </article>
+
+            <article className="card">
+              <div className="card-header">
+                <h2>Phone camera</h2>
+              </div>
+              <p className="hint">
+                Asks the phone to take one still after you approve it there.
+                Large photos prefer LAN.
+              </p>
+              {!settings.showPhoneCamera ? (
+                <p className="hint">
+                  Turn on Show phone camera in Settings to request a capture.
+                </p>
+              ) : (
+                <>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="ghost"
+                      disabled={!live && !relayEnabled}
+                      onClick={() => void onRequestCamera()}
+                    >
+                      Request photo
+                    </button>
+                  </div>
+                  {lastCamera?.error ? (
+                    <p className="hint">{lastCamera.error}</p>
+                  ) : lastCamera?.path ? (
+                    <p className="hint">Saved {lastCamera.path}</p>
+                  ) : lastCamera?.ok ? (
+                    <p className="hint">
+                      Capture sent
+                      {lastCamera.name ? ` · ${lastCamera.name}` : ""}
+                    </p>
+                  ) : (
+                    <p className="hint">No capture yet.</p>
+                  )}
+                </>
+              )}
             </article>
 
             <article className="card">
@@ -7660,6 +7947,36 @@ export default function App() {
                       next.showPhonePhotos
                         ? "phone photos on"
                         : "phone photos off",
+                    );
+                  }}
+                />
+                <ToggleSwitch
+                  checked={settings.showPhoneLocation}
+                  label="Show phone location"
+                  description="Request a one-shot current location from the phone. Needs Share location on the phone."
+                  onChange={(val) => {
+                    const next = saveSettings({ showPhoneLocation: val });
+                    setSettings(next);
+                    if (!next.showPhoneLocation) setLastLocation(null);
+                    log(
+                      next.showPhoneLocation
+                        ? "phone location on"
+                        : "phone location off",
+                    );
+                  }}
+                />
+                <ToggleSwitch
+                  checked={settings.showPhoneCamera}
+                  label="Show phone camera"
+                  description="Request a still photo. The phone must approve each capture. Large photos prefer LAN."
+                  onChange={(val) => {
+                    const next = saveSettings({ showPhoneCamera: val });
+                    setSettings(next);
+                    if (!next.showPhoneCamera) setLastCamera(null);
+                    log(
+                      next.showPhoneCamera
+                        ? "phone camera on"
+                        : "phone camera off",
                     );
                   }}
                 />

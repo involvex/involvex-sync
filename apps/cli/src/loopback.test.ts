@@ -30,6 +30,10 @@ import { resolveControlUrl } from "./controlUrl";
  * GET  /v1/media                       isync media
  * POST /v1/media                       isync media <action>
  * POST /v1/speak                       isync speak
+ * GET  /v1/location                    isync location
+ * POST /v1/location                    isync location
+ * GET  /v1/camera                      isync camera
+ * POST /v1/camera                      isync camera
  * POST /v1/keyboard                    isync keyboard
  * POST /v1/screenshot                  isync screenshot
  * POST /v1/mirror                      isync mirror
@@ -80,6 +84,28 @@ function startStub(opts?: { allowPwsh?: boolean }) {
           );
         }
         return Response.json({ ok: true }, { status: 202 });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/location") {
+        return Response.json({ ok: true }, { status: 202 });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/location") {
+        return Response.json({
+          requestId: "loc1",
+          lat: 52.52,
+          lon: 13.405,
+          ts: Date.now(),
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/camera") {
+        return Response.json({ ok: true }, { status: 202 });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/camera") {
+        return Response.json({
+          requestId: "cam1",
+          ok: true,
+          path: "C:\\\\incoming\\\\cam1.jpg",
+          ts: Date.now(),
+        });
       }
       if (req.method === "POST" && url.pathname === "/v1/remote") {
         let parsed: { shell?: string; command?: string };
@@ -226,6 +252,36 @@ describe("isync against a stub loopback API", () => {
       );
       expect(result.code).toBe(0);
       expect(result.stdout).toContain("remote pwsh requested");
+    } finally {
+      void server.stop(true);
+    }
+  });
+
+  test("location --json prints the last fix", async () => {
+    const server = startStub();
+    try {
+      const result = await runIsync(
+        ["--json", "location"],
+        `http://127.0.0.1:${server.port}`,
+      );
+      expect(result.code).toBe(0);
+      const parsed = JSON.parse(result.stdout) as { lat: number; lon: number };
+      expect(parsed.lat).toBe(52.52);
+      expect(parsed.lon).toBe(13.405);
+    } finally {
+      void server.stop(true);
+    }
+  });
+
+  test("camera prints the saved path", async () => {
+    const server = startStub();
+    try {
+      const result = await runIsync(
+        ["camera"],
+        `http://127.0.0.1:${server.port}`,
+      );
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("cam1.jpg");
     } finally {
       void server.stop(true);
     }

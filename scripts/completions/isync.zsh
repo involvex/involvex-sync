@@ -5,7 +5,7 @@
 
 _isync() {
   local -a commands
-  commands=("status" "doctor" "show" "find" "speak" "messages" "calls" "call" "media" "phone" "share" "peers" "peer" "notes" "file" "remote" "clipboard" "keyboard" "screenshot" "mirror" "escrcpy" "completions")
+  commands=("status" "doctor" "show" "find" "speak" "messages" "calls" "call" "media" "phone" "location" "camera" "share" "peers" "peer" "notes" "file" "remote" "clipboard" "keyboard" "screenshot" "mirror" "escrcpy" "completions")
 
   _arguments -C \
     '--json[Machine-readable JSON for status/peers/notes/clipboard history]' \
@@ -35,6 +35,8 @@ _isync() {
     "phone")
       _values 'subcommand' 'torch' 'dnd' 'ringer' 'volume' 'brightness'
       ;;
+    "location") ;;
+    "camera") ;;
     "share") ;;
     "peers") ;;
     "peer")

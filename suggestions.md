@@ -242,7 +242,7 @@ uses the existing `NotificationListenerService` to deliver it. Keep it opt-in
 on both sides, matching the current notification mirror gates. Action buttons,
 dismiss-sync, and OTP copy are **N3**.
 
-### B6. One-time location share — **M**
+### B6. One-time location share — **M** — done
 
 Phone sends current lat/lon (plus accuracy + timestamp) on demand; desktop
 opens it in the browser via `parseAllowedUrl` (maps URL) or shows coordinates.
@@ -422,7 +422,7 @@ chunked files over the relay. Prerequisite for reliable N4 photo backup.
 
 ## F. Later — polish, KDE remainder, research
 
-### N2b. Camera photo / scan — **M/L** (B3 camera half)
+### N2b. Camera photo / scan — **M/L** (B3 camera half) — done (still capture; document scan deferred)
 
 `camera_capture` request; image returns through the existing clipboard/file
 path. Explicit per-request phone consent UI. Document-scan deferred. Native

@@ -78,7 +78,12 @@ export type MessageType =
   | "terminal_open"
   | "terminal_data"
   | "terminal_resize"
-  | "terminal_close";
+  | "terminal_close"
+  | "location_request"
+  | "location_share"
+  | "location_status"
+  | "camera_capture"
+  | "camera_status";
 
 /** Max decoded file size for legacy single-shot base64 transfer (2 MiB). */
 export const MAX_FILE_TRANSFER_BYTES = 2 * 1024 * 1024;
@@ -106,7 +111,13 @@ export const MAX_FILE_ACK_BITMAP_CHARS = 512;
 
 /** Why a file_* payload was sent. Default / omit = normal file save. */
 export type FileTransferPurpose =
-  "file" | "clipboard" | "photo" | "photo_thumb" | "photo_backup" | "mms";
+  | "file"
+  | "clipboard"
+  | "photo"
+  | "photo_thumb"
+  | "photo_backup"
+  | "mms"
+  | "camera";
 
 export const FILE_TRANSFER_PURPOSES: readonly FileTransferPurpose[] = [
   "file",
@@ -115,6 +126,7 @@ export const FILE_TRANSFER_PURPOSES: readonly FileTransferPurpose[] = [
   "photo_thumb",
   "photo_backup",
   "mms",
+  "camera",
 ] as const;
 
 export function isFileTransferPurpose(
@@ -1292,6 +1304,156 @@ export function sanitizePhotoStatus(input: {
   };
 }
 
+/** Sensor request ids match the photo-request cap. */
+export const MAX_SENSOR_REQUEST_ID_CHARS = 32;
+
+/** Phone consent / location fetch must finish inside this window. */
+export const SENSOR_REQUEST_TIMEOUT_MS = 45_000;
+
+export const MAX_SENSOR_ERROR_CHARS = 160;
+
+/** PC → phone. One-shot foreground location; never continuous tracking. */
+export type LocationRequestPayload = {
+  type: "location_request";
+  requestId: string;
+};
+
+/** Phone → PC. Coordinates for one location_request. Text-sized, relay-safe. */
+export type LocationSharePayload = {
+  type: "location_share";
+  requestId: string;
+  lat: number;
+  lon: number;
+  accuracyM?: number;
+  timestampMs: number;
+};
+
+/** Phone → PC. Fail-closed reply when location cannot be shared. */
+export type LocationStatusPayload = {
+  type: "location_status";
+  requestId: string;
+  error: string;
+};
+
+/** PC → phone. Still capture after an on-device consent prompt. */
+export type CameraCapturePayload = {
+  type: "camera_capture";
+  requestId: string;
+};
+
+/** Phone → PC. Capture progress / fail-closed status. Bytes use file_* . */
+export type CameraStatusPayload = {
+  type: "camera_status";
+  requestId: string;
+  ok?: boolean;
+  error?: string;
+  name?: string;
+};
+
+export function clipSensorField(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  return value.trim().slice(0, max);
+}
+
+export function sanitizeSensorRequestId(value: unknown): string {
+  return clipSensorField(value, MAX_SENSOR_REQUEST_ID_CHARS);
+}
+
+function finiteCoord(value: unknown, min: number, max: number): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  if (value < min || value > max) return null;
+  return value;
+}
+
+export function sanitizeLocationRequest(input: {
+  requestId?: unknown;
+}): LocationRequestPayload | null {
+  const requestId = sanitizeSensorRequestId(input.requestId);
+  if (!requestId) return null;
+  return { type: "location_request", requestId };
+}
+
+export function sanitizeLocationShare(input: {
+  requestId?: unknown;
+  lat?: unknown;
+  lon?: unknown;
+  accuracyM?: unknown;
+  timestampMs?: unknown;
+}): LocationSharePayload | null {
+  const requestId = sanitizeSensorRequestId(input.requestId);
+  const lat = finiteCoord(input.lat, -90, 90);
+  const lon = finiteCoord(input.lon, -180, 180);
+  if (!requestId || lat == null || lon == null) return null;
+  if (
+    typeof input.timestampMs !== "number" ||
+    !Number.isFinite(input.timestampMs) ||
+    input.timestampMs <= 0
+  ) {
+    return null;
+  }
+  const accuracyM =
+    typeof input.accuracyM === "number" &&
+    Number.isFinite(input.accuracyM) &&
+    input.accuracyM >= 0
+      ? input.accuracyM
+      : undefined;
+  return {
+    type: "location_share",
+    requestId,
+    lat,
+    lon,
+    timestampMs: Math.floor(input.timestampMs),
+    ...(accuracyM != null ? { accuracyM } : {}),
+  };
+}
+
+export function sanitizeLocationStatus(input: {
+  requestId?: unknown;
+  error?: unknown;
+}): LocationStatusPayload | null {
+  const requestId = sanitizeSensorRequestId(input.requestId);
+  const error = clipSensorField(input.error, MAX_SENSOR_ERROR_CHARS);
+  if (!requestId || !error) return null;
+  return { type: "location_status", requestId, error };
+}
+
+export function sanitizeCameraCapture(input: {
+  requestId?: unknown;
+}): CameraCapturePayload | null {
+  const requestId = sanitizeSensorRequestId(input.requestId);
+  if (!requestId) return null;
+  return { type: "camera_capture", requestId };
+}
+
+export function sanitizeCameraStatus(input: {
+  requestId?: unknown;
+  ok?: unknown;
+  error?: unknown;
+  name?: unknown;
+}): CameraStatusPayload | null {
+  const requestId = sanitizeSensorRequestId(input.requestId);
+  if (!requestId) return null;
+  const error = clipSensorField(input.error, MAX_SENSOR_ERROR_CHARS);
+  const name = clipSensorField(input.name, 120);
+  const ok = input.ok === true;
+  if (!ok && !error) return null;
+  return {
+    type: "camera_status",
+    requestId,
+    ...(ok ? { ok: true } : {}),
+    ...(error ? { error } : {}),
+    ...(name ? { name } : {}),
+  };
+}
+
+/** OpenStreetMap URL for a shared fix. Callers still run parseAllowedUrl. */
+export function locationMapUrl(lat: number, lon: number): string {
+  const cleanLat = finiteCoord(lat, -90, 90);
+  const cleanLon = finiteCoord(lon, -180, 180);
+  if (cleanLat == null || cleanLon == null) return "";
+  return `https://www.openstreetmap.org/?mlat=${cleanLat}&mlon=${cleanLon}#map=16/${cleanLat}/${cleanLon}`;
+}
+
 /** `YYYY/MM/safe-name` under the PC backup folder. Never walks upward. */
 export function photoBackupRelativePath(takenAt: number, name: string): string {
   const date = takenAt > 0 ? new Date(takenAt) : null;
@@ -2158,7 +2320,12 @@ export type MessagePayload =
   | TerminalOpenPayload
   | TerminalDataPayload
   | TerminalResizePayload
-  | TerminalClosePayload;
+  | TerminalClosePayload
+  | LocationRequestPayload
+  | LocationSharePayload
+  | LocationStatusPayload
+  | CameraCapturePayload
+  | CameraStatusPayload;
 
 /** Cleartext body sealed inside the encrypted frame. */
 export type MessageBody = {
