@@ -478,6 +478,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const cameraCaptureRef = useRef<{
     takePictureAsync: (opts?: { quality?: number }) => Promise<{ uri: string }>;
   } | null>(null);
+  const cameraReadyRef = useRef(false);
+  const cameraCaptureBusyRef = useRef(false);
+  const cameraCaptureCancelRef = useRef(false);
+  const seenSensorRequestsRef = useRef<Set<string>>(new Set());
   const pendingCameraRef = useRef<{
     requestId: string;
     from: string;
@@ -1642,6 +1646,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       onLocationRequest: async (request, from) => {
         const s = sessionRef.current;
         if (!s) return;
+        if (s.activeDeviceId && from !== s.activeDeviceId) {
+          try {
+            s.sendLocationStatus(
+              {
+                requestId: request.requestId,
+                error: "location request ignored (not active peer)",
+              },
+              from,
+            );
+          } catch {
+            /* peer may have dropped */
+          }
+          log("location ignored (not active peer)");
+          return;
+        }
+        if (seenSensorRequestsRef.current.has(`loc:${request.requestId}`)) {
+          log("location ignored (duplicate request)");
+          return;
+        }
+        seenSensorRequestsRef.current.add(`loc:${request.requestId}`);
         const enabled = appSettingsRef.current.allowLocationShare;
         let permissionGranted = false;
         if (enabled) {
@@ -1670,9 +1694,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return;
         }
         try {
-          const pos = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Balanced,
-          });
+          const pos = await Promise.race([
+            Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.Balanced,
+            }),
+            new Promise<never>((_, reject) => {
+              setTimeout(
+                () => reject(new Error("location timed out")),
+                SENSOR_REQUEST_TIMEOUT_MS,
+              );
+            }),
+          ]);
+          if (!appSettingsRef.current.allowLocationShare) {
+            s.sendLocationStatus(
+              {
+                requestId: request.requestId,
+                error: "location sharing disabled",
+              },
+              from,
+            );
+            log("location denied (toggle off)");
+            return;
+          }
           s.sendLocationShare(
             {
               requestId: request.requestId,
@@ -1719,16 +1762,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             /* peer may have dropped */
           }
         };
+        if (s.activeDeviceId && from !== s.activeDeviceId) {
+          reply({ error: "camera capture ignored (not active peer)" });
+          log("camera capture ignored (not active peer)");
+          return;
+        }
+        if (seenSensorRequestsRef.current.has(`cam:${request.requestId}`)) {
+          reply({ error: "camera capture ignored (duplicate request)" });
+          log("camera capture ignored (duplicate request)");
+          return;
+        }
+        seenSensorRequestsRef.current.add(`cam:${request.requestId}`);
         if (!appSettingsRef.current.allowCameraCapture) {
           reply({ error: "camera capture disabled" });
           log("camera capture denied (toggle off)");
           return;
         }
-        if (pendingCameraRef.current) {
+        if (pendingCameraRef.current || cameraCaptureBusyRef.current) {
           reply({ error: "camera capture busy" });
           log("camera capture denied (busy)");
           return;
         }
+        cameraCaptureBusyRef.current = true;
+        cameraCaptureCancelRef.current = false;
+        cameraReadyRef.current = false;
         let permissionGranted = Boolean(cameraPermissionRef.current?.granted);
         if (!permissionGranted) {
           try {
@@ -1739,6 +1796,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           }
         }
         if (!permissionGranted) {
+          cameraCaptureBusyRef.current = false;
           reply({ error: "camera permission denied" });
           log("camera capture denied (permission)");
           return;
@@ -1767,17 +1825,31 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           consent,
         });
         if (gate) {
+          cameraCaptureBusyRef.current = false;
           reply({ error: gate });
           log(`camera capture ${gate}`);
           return;
         }
         setCameraCaptureReady(true);
         const started = Date.now();
-        while (!cameraCaptureRef.current && Date.now() - started < 8_000) {
+        while (
+          (!cameraCaptureRef.current || !cameraReadyRef.current) &&
+          Date.now() - started < 8_000
+        ) {
+          if (cameraCaptureCancelRef.current) break;
           await new Promise((r) => setTimeout(r, 100));
         }
         const cam = cameraCaptureRef.current;
-        if (!cam) {
+        if (cameraCaptureCancelRef.current) {
+          cameraCaptureBusyRef.current = false;
+          setCameraCapturePending(false);
+          setCameraCaptureReady(false);
+          reply({ error: "camera capture declined" });
+          log("camera capture cancelled");
+          return;
+        }
+        if (!cam || !cameraReadyRef.current) {
+          cameraCaptureBusyRef.current = false;
           setCameraCapturePending(false);
           setCameraCaptureReady(false);
           reply({ error: "camera not ready" });
@@ -1786,6 +1858,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
         try {
           const picture = await cam.takePictureAsync({ quality: 0.7 });
+          if (cameraCaptureCancelRef.current) {
+            throw new Error("camera capture declined");
+          }
+          if (!appSettingsRef.current.allowCameraCapture) {
+            throw new Error("camera capture disabled");
+          }
           if (!picture?.uri) throw new Error("camera returned no image");
           const dataBase64 = await FileSystem.readAsStringAsync(picture.uri, {
             encoding: FileSystem.EncodingType.Base64,
@@ -1796,6 +1874,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             mimeType: "image/jpeg",
             dataBase64,
             purpose: "camera",
+            toDeviceId: from,
           });
           reply({ ok: true, name });
           log(`camera capture → PC ${name}`);
@@ -1805,6 +1884,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           });
           log(`camera capture failed: ${String(e)}`);
         } finally {
+          cameraCaptureBusyRef.current = false;
           setCameraCapturePending(false);
           setCameraCaptureReady(false);
         }
@@ -4025,16 +4105,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       pending.resolve("approved");
     },
     declineCameraCapture: () => {
+      cameraCaptureCancelRef.current = true;
       const pending = pendingCameraRef.current;
-      if (!pending) return;
-      clearTimeout(pending.timer);
-      pendingCameraRef.current = null;
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingCameraRef.current = null;
+        pending.resolve("declined");
+      }
       setCameraCapturePending(false);
       setCameraCaptureReady(false);
-      pending.resolve("declined");
     },
     onCameraCaptureReady: () => {
-      /* CameraView mounted; capture loop waits on the ref. */
+      cameraReadyRef.current = true;
     },
     setCameraCaptureRef: (ref) => {
       cameraCaptureRef.current = ref;

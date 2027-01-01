@@ -585,7 +585,7 @@ async function main(): Promise<void> {
   if (cmd === "location" || cmd === "camera") {
     await requireDesktop();
     const before = await control("GET", `/v1/${cmd}`);
-    let beforeId = "";
+    let beforeId: string;
     try {
       beforeId =
         (JSON.parse(before.text) as { requestId?: string } | null)?.requestId ??
@@ -598,7 +598,7 @@ async function main(): Promise<void> {
       console.error(post.text);
       process.exit(1);
     }
-    const deadline = Date.now() + (cmd === "camera" ? 50_000 : 25_000);
+    const deadline = Date.now() + (cmd === "camera" ? 90_000 : 50_000);
     let lastText = "";
     while (Date.now() < deadline) {
       const got = await control("GET", `/v1/${cmd}`);

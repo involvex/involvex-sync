@@ -1846,9 +1846,16 @@ export class MobileSession {
   }
 
   private sendFileFrame(body: MessageBody, lanOnly: boolean): void {
-    const conn = this.activeConn();
+    const targetId = body.to;
+    const conn = targetId ? this.conns.get(targetId) : this.activeConn();
     if (lanOnly && conn?.path !== "lan") {
       throw new Error("LAN only for files");
+    }
+    if (targetId) {
+      if (!this.sendFrameTo(targetId, body)) {
+        throw new Error("not connected");
+      }
+      return;
     }
     this.sendFrame(body);
   }
@@ -2066,8 +2073,10 @@ export class MobileSession {
     folderSyncMode?: FolderSyncMode;
     syncBaseHash?: string;
     mtimeMs?: number;
+    /** Deliver to this paired host instead of the active peer. */
+    toDeviceId?: string;
   }): Promise<void> {
-    if (!this.peer) throw new Error("not connected");
+    if (!this.peer && !file.toDeviceId) throw new Error("not connected");
     const data =
       file.data ?? (file.dataBase64 ? fromBase64(file.dataBase64) : null);
     if (!data) throw new Error("missing file bytes");
@@ -2076,7 +2085,8 @@ export class MobileSession {
     const hash = file.hash ?? hashBytes(data);
     const relativePath =
       purpose === "clipboard" ? undefined : file.relativePath;
-    const targetId = this.peer.deviceId;
+    const targetId = file.toDeviceId ?? this.peer?.deviceId;
+    if (!targetId) throw new Error("not connected");
     const syncTwoWay = file.folderSyncMode === "two-way";
     // Two-way folder-sync bytes never cross the relay (strict LAN-first).
     const lanOnly =

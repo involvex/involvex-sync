@@ -56,6 +56,7 @@ function startStub(opts?: { allowPwsh?: boolean }) {
   const allowPwsh = opts?.allowPwsh ?? false;
   let locationGets = 0;
   let cameraGets = 0;
+  const posts = { location: 0, camera: 0 };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -88,6 +89,7 @@ function startStub(opts?: { allowPwsh?: boolean }) {
         return Response.json({ ok: true }, { status: 202 });
       }
       if (req.method === "POST" && url.pathname === "/v1/location") {
+        posts.location += 1;
         return Response.json({ ok: true }, { status: 202 });
       }
       if (req.method === "GET" && url.pathname === "/v1/location") {
@@ -108,6 +110,7 @@ function startStub(opts?: { allowPwsh?: boolean }) {
         });
       }
       if (req.method === "POST" && url.pathname === "/v1/camera") {
+        posts.camera += 1;
         return Response.json({ ok: true }, { status: 202 });
       }
       if (req.method === "GET" && url.pathname === "/v1/camera") {
@@ -157,7 +160,7 @@ function startStub(opts?: { allowPwsh?: boolean }) {
       return Response.json({ ok: false, error: "not found" }, { status: 404 });
     },
   });
-  return server;
+  return Object.assign(server, { posts });
 }
 
 async function runIsync(
@@ -288,6 +291,7 @@ describe("isync against a stub loopback API", () => {
       const parsed = JSON.parse(result.stdout) as { lat: number; lon: number };
       expect(parsed.lat).toBe(52.52);
       expect(parsed.lon).toBe(13.405);
+      expect(server.posts.location).toBe(1);
     } finally {
       void server.stop(true);
     }
@@ -302,6 +306,7 @@ describe("isync against a stub loopback API", () => {
       );
       expect(result.code).toBe(0);
       expect(result.stdout).toContain("cam1.jpg");
+      expect(server.posts.camera).toBe(1);
     } finally {
       void server.stop(true);
     }

@@ -1240,6 +1240,13 @@ export default function App() {
               incomingHashForLedger = undefined;
             }
           }
+          if (
+            file.purpose === "camera" &&
+            !settingsRef.current.showPhoneCamera
+          ) {
+            log("camera capture ignored (show phone camera off)");
+            return;
+          }
           const path = await invoke<string>("save_incoming_file", {
             name: file.name,
             dataBase64: file.dataBase64,
@@ -7983,7 +7990,10 @@ export default function App() {
                   onChange={(val) => {
                     const next = saveSettings({ showPhoneLocation: val });
                     setSettings(next);
-                    if (!next.showPhoneLocation) setLastLocation(null);
+                    if (!next.showPhoneLocation) {
+                      lastLocationRef.current = null;
+                      setLastLocation(null);
+                    }
                     log(
                       next.showPhoneLocation
                         ? "phone location on"
@@ -7998,7 +8008,10 @@ export default function App() {
                   onChange={(val) => {
                     const next = saveSettings({ showPhoneCamera: val });
                     setSettings(next);
-                    if (!next.showPhoneCamera) setLastCamera(null);
+                    if (!next.showPhoneCamera) {
+                      lastCameraRef.current = null;
+                      setLastCamera(null);
+                    }
                     log(
                       next.showPhoneCamera
                         ? "phone camera on"
